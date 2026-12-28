@@ -514,6 +514,7 @@ struct public_safety_balance {
 	static constexpr float crime_operation_cost = 100000.0f;
 	static constexpr int32_t crime_operation_duration_days = 180;
 	static constexpr int32_t crime_operation_cooldown_days = 180;
+	static constexpr int32_t admin_invest_cooldown_days = 365;
 	static constexpr float crime_operation_bonus = 0.15f;
 
 	static constexpr float bureaucrat_share_required = 0.02f;
@@ -607,6 +608,7 @@ struct crime_control_entry {
 	uint8_t admin_level = 0;
 	int16_t operation_bonus_days = 0;
 	int16_t operation_cooldown_days = 0;
+	int16_t admin_invest_cooldown_days = 0;
 };
 
 struct rebel_operation_cooldown {
@@ -758,6 +760,10 @@ struct alignas(64) state {
 	dcon::state_definition_id deportation_source_state_ui; // active source state for campaign controls
 	std::vector<dcon::province_id> deportation_draft_destinations_ui; // client-local destination selection before START
 	dcon::culture_id deportation_draft_culture_ui;
+	uint8_t movement_control_draft_policy_ui = 0;
+	dcon::province_id movement_control_draft_province_ui;
+	bool movement_control_draft_pending_ui = false;
+	dcon::gfx_object_id deportation_active_button_gfx_ui;
 	int32_t deportation_draft_daily_ui = 100;
 	int32_t deportation_draft_total_ui = 1000;
 	dcon::state_definition_id deportation_editor_state_ui;

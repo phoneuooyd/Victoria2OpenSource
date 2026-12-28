@@ -914,6 +914,16 @@ void change_province_owner(sys::state& state, dcon::province_id id, dcon::nation
 	}
 
 	
+	// Update ownership/control/rebel-control BEFORE transferring regiments: the armies created
+	// below call army_arrives_in_province, which computes battle roles and retreat paths that
+	// must already see the new province owner (otherwise e.g. `conquer` during a war leaves
+	// the new unit with no valid retreat destination).
+	state.world.province_set_nation_from_province_ownership(id, new_owner);
+	state.world.province_set_rebel_faction_from_province_rebel_control(id, dcon::rebel_faction_id{});
+	state.world.province_set_last_control_change(id, state.current_date);
+	state.world.province_set_nation_from_province_control(id, new_owner);
+	state.world.province_set_siege_progress(id, 0.0f);
+
 	if(new_owner) {
 		for(auto p : state.world.province_get_pop_location(id)) {
 			rebel::remove_pop_from_movement(state, p.get_pop());
@@ -945,12 +955,6 @@ void change_province_owner(sys::state& state, dcon::province_id id, dcon::nation
 			}
 		}
 	}
-
-	state.world.province_set_nation_from_province_ownership(id, new_owner);
-	state.world.province_set_rebel_faction_from_province_rebel_control(id, dcon::rebel_faction_id{});
-	state.world.province_set_last_control_change(id, state.current_date);
-	state.world.province_set_nation_from_province_control(id, new_owner);
-	state.world.province_set_siege_progress(id, 0.0f);
 
 	military::eject_ships(state, id);
 	military::update_blackflag_status(state, id);

@@ -1345,7 +1345,7 @@ DEPORTATION_TAB_DEPORTATIONS;Deportations
 DEPORTATION_TAB_MOVEMENT;Movement Control
 DEPORTATION_TAB_CRIME;Crime Control
 DEPORTATION_MIN_MIL_LABEL;Militancy
-DEPORTATION_MIN_MIL_TOOLTIP;MIL > threshold; threshold 0 disables the filter.
+DEPORTATION_MIN_MIL_TOOLTIP;Militancy > threshold; threshold 0 disables the filter.
 DEPORTATION_ONLY_NATIONALIST;Nationalist only
 DEPORTATION_ONLY_REBEL;Rebel only
 DEPORTATION_ONLY_ORGS_TOOLTIP;Checking both means nationalist OR rebel. Nationalist members belong to an independence movement or a pan-nationalist rebel faction.
@@ -1380,14 +1380,14 @@ MOVEMENT_STATUS_NONE;No movement controls active.
 MOVEMENT_STATUS_CURFEW;Curfew: entry allowed, exit 50% for non-exempt POPs.
 MOVEMENT_STATUS_QUARANTINE;Quarantine: entry blocked, only exempt POPs may exit.
 MOVEMENT_STATUS_LOCKDOWN;Lockdown: all entry and exit blocked.
-MOVEMENT_EXEMPT_MIL_LABEL;Exempt MIL
+MOVEMENT_EXEMPT_MIL_LABEL;Exempt militancy
 MOVEMENT_EXEMPT_CULTURE_LABEL;Exempt culture
 MOVEMENT_EXEMPT_RELIGION_LABEL;Exempt religion
 MOVEMENT_EXEMPT_NATIONALIST;Exempt nationalist
 MOVEMENT_EXEMPT_REBEL;Exempt rebel
 MOVEMENT_ANY;Any
 MOVEMENT_CLEAR;Clear control
-MOVEMENT_NOT_DOMAIN;MOVEMENT_NOT_DOMAIN: Province outside your domain.
+MOVEMENT_NOT_DOMAIN;Province outside your domain.
 CRIME_CURRENT_LABEL;Crime:
 CRIME_NONE;None
 CRIME_FIGHTING_LABEL;Crime fighting:
@@ -1406,7 +1406,35 @@ CRIME_REBEL_MEMBERS;Members:
 CRIME_REBEL_INFILTRATION;Infiltrate (50k £)
 CRIME_REBEL_ARRESTS;Arrests (100k £)
 CRIME_REBEL_OP_TOOLTIP;Requires 2% bureaucrats in province. Infiltration: 50k £, 180d CD. Arrests: 100k £, 365d CD.
-CRIME_NOT_DOMAIN;CRIME_NOT_DOMAIN: Province outside your domain.
+CRIME_NOT_DOMAIN;Province outside your domain.
+DEPORTATION_COST_NO_SOURCE;No source province selected.
+DEPORTATION_START_HEADER;Start this deportation campaign?
+DEPORTATION_START_ALREADY_ACTIVE;This deportation campaign is already active.
+DEPORTATION_STOP_TOOLTIP;Clears all selections and stops every active deportation campaign.
+MOVEMENT_STATUS_PENDING;Selected control not started yet - press START to apply.
+MOVEMENT_START_HEADER;Apply this movement control?
+MOVEMENT_START_ALREADY_ACTIVE;This movement control is already active.
+MOVEMENT_START_NO_SELECTION;Select a movement control first.
+MOVEMENT_START_NOT_DOMAIN;Province outside your domain.
+MOVEMENT_START_REBEL;Province is held by rebels.
+MOVEMENT_START_NONE;Removing the control restores unrestricted entry and exit and clears all exemptions.
+MOVEMENT_START_EXEMPT_NOTE;Exemptions are kept and applied when the selected control starts.
+MOVEMENT_EXEMPT_MIL_TOOLTIP;Exempt POPs whose militancy is above this level. 0 disables the exemption.
+MOVEMENT_EXEMPT_CULTURE_TOOLTIP;Exempt POPs of this culture. Any disables the exemption.
+MOVEMENT_EXEMPT_RELIGION_TOOLTIP;Exempt POPs of this religion. Any disables the exemption.
+MOVEMENT_EXEMPT_NATIONALIST_TOOLTIP;Also exempt nationalist POPs from movement restrictions.
+MOVEMENT_EXEMPT_REBEL_TOOLTIP;Also exempt rebel members from movement restrictions.
+MOVEMENT_EXEMPT_LOCKDOWN;Lockdown applies to everyone, so exemptions have no effect.
+MOVEMENT_EXEMPT_NO_CONTROL;Start a movement control before editing exemptions.
+MOVEMENT_EXEMPT_PENDING;Press START to apply the selected control before editing exemptions.
+CRIME_INVEST_STORY;We must invest in safety infrastructure - police stations, prisons, and administrative buildings in the province - to improve crime fighting.
+CRIME_INVEST_COOLDOWN;Safety investment cooldown: $x$ days remaining.
+CRIME_INVEST_STATUS_READY;Investment available
+CRIME_INVEST_STATUS_COOLDOWN;Investment cooldown active
+CRIME_OPERATION_STORY;Start a province-wide crime operation: it clears the current crime and grants +15 percentage points of crime fighting for 180 days.
+CRIME_START_HEADER;Start crime operation
+CRIME_START_READY;The operation can be started now.
+CRIME_START_NOT_READY;The operation cannot be started now.
 COMMON_NO_FUNDS;Insufficient funds.
 COMMON_COOLDOWN_DAYS;Cooldown: $x$ days.
 COMMON_REBEL_HELD;Province held by rebels.

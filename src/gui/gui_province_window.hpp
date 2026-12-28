@@ -502,6 +502,8 @@ inline sys::deportation_campaign const* deportation_find_campaign_for_state(sys:
 	return it == state.deportation_campaigns.end() ? nullptr : &*it;
 }
 
+inline void add_deportation_cost_tooltip(sys::state& state, text::columnar_layout& contents, demographics::deportation_estimate const& e, sys::deportation_campaign const* campaign);
+
 inline bool deportation_is_province_source(sys::state& state, dcon::province_id p) {
 	if(!p || !state.local_player_nation)
 		return false;
@@ -828,6 +830,47 @@ public:
 	}
 	void update_tooltip(sys::state& state, int32_t, int32_t, text::columnar_layout& contents) noexcept override {
 		text::add_line(state, contents, "DEPORTATION_STOP");
+		text::add_line(state, contents, "DEPORTATION_STOP_TOOLTIP");
+	}
+};
+
+class deportation_start_button : public button_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto source_state = deportation_active_source_state(state, province);
+		disabled = !state.local_player_nation || !source_state
+			|| !command::can_configure_deportation_campaign(state, state.local_player_nation, source_state,
+				command::deportation_config_action::start_campaign, {}, {}, 0);
+	}
+	void button_action(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto source_state = deportation_active_source_state(state, province);
+		if(state.local_player_nation && source_state
+				&& command::can_configure_deportation_campaign(state, state.local_player_nation, source_state,
+					command::deportation_config_action::start_campaign, {}, {}, 0)) {
+			command::configure_deportation_campaign(state, state.local_player_nation, source_state,
+				command::deportation_config_action::start_campaign, {}, {}, 0);
+		}
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t, int32_t, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto source_state = deportation_active_source_state(state, province);
+		auto const* campaign = deportation_find_campaign_for_state(state, source_state);
+		if(!campaign) {
+			text::add_line(state, contents, "DEPORTATION_COST_NO_CAMPAIGN");
+			return;
+		}
+		if(campaign->active) {
+			text::add_line(state, contents, "DEPORTATION_START_ALREADY_ACTIVE");
+			return;
+		}
+		text::add_line(state, contents, "DEPORTATION_START_HEADER");
+		auto e = demographics::estimate_deportation_campaign(state, *campaign);
+		add_deportation_cost_tooltip(state, contents, e, campaign);
 	}
 };
 
@@ -3204,6 +3247,8 @@ inline void add_deportation_cost_tooltip(sys::state& state, text::columnar_layou
 			text::variable_type::y, e.transport_days_max);
 		text::add_line(state, contents, "DEPORTATION_COST_MORTALITY", text::variable_type::x, text::format_float(e.expected_deaths_total, 0));
 	}
+	if(!e.has_sources)
+		text::add_line(state, contents, "DEPORTATION_COST_NO_SOURCE");
 	text::add_line(state, contents, "DEPORTATION_COST_WORKFORCE", text::variable_type::x, text::format_float(e.workforce_loss_percent, 1));
 	if(e.condemnation_events_remaining > 0)
 		text::add_line(state, contents, "DEPORTATION_COST_CONDEMNATION", text::variable_type::x, e.condemnation_events_remaining);
@@ -3267,21 +3312,87 @@ public:
 	}
 };
 
+inline void movement_sync_draft(sys::state& state, dcon::province_id province) {
+	if(state.movement_control_draft_province_ui != province) {
+		state.movement_control_draft_province_ui = province;
+		state.movement_control_draft_pending_ui = false;
+	}
+	auto const* c = demographics::find_movement_control(state, province);
+	uint8_t active = c ? c->policy : uint8_t(sys::movement_policy::none);
+	if(state.movement_control_draft_pending_ui && state.movement_control_draft_policy_ui == active)
+		state.movement_control_draft_pending_ui = false;
+	if(!state.movement_control_draft_pending_ui)
+		state.movement_control_draft_policy_ui = active;
+}
+
+inline bool movement_control_usable(sys::state& state, dcon::province_id province) noexcept {
+	auto owner = state.world.province_get_nation_from_province_ownership(province);
+	return demographics::movement_control_in_domain(state, state.local_player_nation, owner)
+		&& !bool(state.world.province_get_rebel_faction_from_province_rebel_control(province));
+}
+
+inline bool movement_exemptions_editable(sys::state& state, dcon::province_id province) noexcept {
+	movement_sync_draft(state, province);
+	if(!movement_control_usable(state, province) || state.movement_control_draft_pending_ui)
+		return false;
+	auto const* c = demographics::find_movement_control(state, province);
+	return c && c->policy != uint8_t(sys::movement_policy::none) && c->policy != uint8_t(sys::movement_policy::lockdown);
+}
+
+inline void add_movement_exempt_tooltip(sys::state& state, text::columnar_layout& contents, dcon::province_id province) noexcept {
+	movement_sync_draft(state, province);
+	if(!movement_control_usable(state, province)) {
+		text::add_line(state, contents, "MOVEMENT_NOT_DOMAIN");
+		return;
+	}
+	auto const* c = demographics::find_movement_control(state, province);
+	if(state.movement_control_draft_pending_ui) {
+		text::add_line(state, contents, "MOVEMENT_EXEMPT_PENDING");
+		return;
+	}
+	if(!c || c->policy == uint8_t(sys::movement_policy::none)) {
+		text::add_line(state, contents, "MOVEMENT_EXEMPT_NO_CONTROL");
+		return;
+	}
+	if(c->policy == uint8_t(sys::movement_policy::lockdown)) {
+		text::add_line(state, contents, "MOVEMENT_EXEMPT_LOCKDOWN");
+	}
+}
+
 class movement_policy_button : public button_element_base {
 public:
 	sys::movement_policy target = sys::movement_policy::none;
+	dcon::gfx_object_id default_image;
+	void on_create(sys::state& state) noexcept override {
+		button_element_base::on_create(state);
+		default_image = base_data.data.button.button_image;
+	}
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		auto owner = state.world.province_get_nation_from_province_ownership(province);
-		disabled = !demographics::movement_control_in_domain(state, state.local_player_nation, owner)
-			|| bool(state.world.province_get_rebel_faction_from_province_rebel_control(province));
-		auto const* c = demographics::find_movement_control(state, province);
-		uint8_t cur = c ? c->policy : uint8_t(sys::movement_policy::none);
-		frame = (cur == uint8_t(target)) ? 1 : 0;
+		movement_sync_draft(state, province);
+		disabled = !movement_control_usable(state, province);
+		uint8_t shown = state.movement_control_draft_pending_ui
+			? state.movement_control_draft_policy_ui
+			: ([] (sys::state& s, dcon::province_id p) {
+				auto const* ctrl = demographics::find_movement_control(s, p);
+				return ctrl ? ctrl->policy : uint8_t(sys::movement_policy::none);
+			})(state, province);
+		bool selected = shown == uint8_t(target);
+		frame = selected ? 1 : 0;
+		if(state.deportation_active_button_gfx_ui)
+			base_data.data.button.button_image = selected ? state.deportation_active_button_gfx_ui : default_image;
 	}
 	void button_action(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		command::configure_movement_control(state, state.local_player_nation, province, command::movement_control_action::set_policy, int32_t(target));
+		movement_sync_draft(state, province);
+		if(!movement_control_usable(state, province))
+			return;
+		state.movement_control_draft_policy_ui = uint8_t(target);
+		auto const* c = demographics::find_movement_control(state, province);
+		uint8_t active = c ? c->policy : uint8_t(sys::movement_policy::none);
+		state.movement_control_draft_pending_ui = (state.movement_control_draft_policy_ui != active);
+		if(parent)
+			parent->impl_on_update(state);
 	}
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
 		return tooltip_behavior::variable_tooltip;
@@ -3298,6 +3409,61 @@ public:
 	}
 };
 
+class movement_start_button : public button_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		movement_sync_draft(state, province);
+		disabled = !state.local_player_nation || !movement_control_usable(state, province)
+			|| !state.movement_control_draft_pending_ui
+			|| !command::can_configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_policy, int32_t(state.movement_control_draft_policy_ui));
+	}
+	void button_action(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		movement_sync_draft(state, province);
+		if(!state.local_player_nation || !movement_control_usable(state, province) || !state.movement_control_draft_pending_ui)
+			return;
+		uint8_t target = state.movement_control_draft_policy_ui;
+		if(command::can_configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_policy, int32_t(target))) {
+			command::configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_policy, int32_t(target));
+		}
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		movement_sync_draft(state, province);
+		if(!movement_control_usable(state, province)) {
+			auto owner = state.world.province_get_nation_from_province_ownership(province);
+			text::add_line(state, contents, demographics::movement_control_in_domain(state, state.local_player_nation, owner)
+				? "MOVEMENT_START_REBEL" : "MOVEMENT_START_NOT_DOMAIN");
+			return;
+		}
+		if(!state.movement_control_draft_pending_ui) {
+			text::add_line(state, contents, "MOVEMENT_START_ALREADY_ACTIVE");
+			return;
+		}
+		uint8_t target = state.movement_control_draft_policy_ui;
+		if(target == uint8_t(sys::movement_policy::none)) {
+			text::add_line(state, contents, "MOVEMENT_START_HEADER");
+			text::add_line(state, contents, "MOVEMENT_START_NONE");
+			return;
+		}
+		text::add_line(state, contents, "MOVEMENT_START_HEADER");
+		if(target == uint8_t(sys::movement_policy::curfew))
+			text::add_line(state, contents, "MOVEMENT_POLICY_CURFEW_TOOLTIP");
+		else if(target == uint8_t(sys::movement_policy::quarantine))
+			text::add_line(state, contents, "MOVEMENT_POLICY_QUARANTINE_TOOLTIP");
+		else
+			text::add_line(state, contents, "MOVEMENT_POLICY_LOCKDOWN_TOOLTIP");
+		text::add_line(state, contents, "MOVEMENT_START_EXEMPT_NOTE");
+	}
+};
+
 class movement_status_text : public simple_text_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
@@ -3305,6 +3471,11 @@ public:
 		auto owner = state.world.province_get_nation_from_province_ownership(province);
 		if(!demographics::movement_control_in_domain(state, state.local_player_nation, owner)) {
 			set_text(state, text::produce_simple_string(state, "MOVEMENT_NOT_DOMAIN"));
+			return;
+		}
+		movement_sync_draft(state, province);
+		if(state.movement_control_draft_pending_ui) {
+			set_text(state, text::produce_simple_string(state, "MOVEMENT_STATUS_PENDING"));
 			return;
 		}
 		auto const* c = demographics::find_movement_control(state, province);
@@ -3340,6 +3511,79 @@ public:
 	}
 };
 
+class movement_exempt_step_button : public button_element_base {
+public:
+	uint8_t field = 0; // 0 militancy, 1 culture, 2 religion
+	int32_t delta = -1;
+
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		disabled = !state.local_player_nation || !movement_exemptions_editable(state, province);
+	}
+	void button_action(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		if(!state.local_player_nation || !movement_exemptions_editable(state, province))
+			return;
+		auto const* c = demographics::find_movement_control(state, province);
+		if(!c)
+			return;
+		if(field == 0) {
+			int32_t next = std::clamp(int32_t(c->exempt_militancy) + delta, 0, 9);
+			command::configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_exempt_militancy, next);
+			return;
+		}
+		std::vector<int32_t> options;
+		options.push_back(-1);
+		if(field == 1) {
+			for(auto pl : state.world.province_get_pop_location(province)) {
+				auto id = pl.get_pop().get_culture();
+				if(id && std::find(options.begin(), options.end(), int32_t(id.id.index())) == options.end())
+					options.push_back(int32_t(id.id.index()));
+			}
+			if(c->exempt_culture && std::find(options.begin(), options.end(), int32_t(c->exempt_culture.index())) == options.end())
+				options.push_back(int32_t(c->exempt_culture.index()));
+		} else {
+			for(auto pl : state.world.province_get_pop_location(province)) {
+				auto id = pl.get_pop().get_religion();
+				if(id && std::find(options.begin(), options.end(), int32_t(id.id.index())) == options.end())
+					options.push_back(int32_t(id.id.index()));
+			}
+			if(c->exempt_religion && std::find(options.begin(), options.end(), int32_t(c->exempt_religion.index())) == options.end())
+				options.push_back(int32_t(c->exempt_religion.index()));
+		}
+		std::sort(options.begin(), options.end());
+		int32_t current = field == 1
+			? (c->exempt_culture ? int32_t(c->exempt_culture.index()) : -1)
+			: (c->exempt_religion ? int32_t(c->exempt_religion.index()) : -1);
+		auto it = std::find(options.begin(), options.end(), current);
+		int32_t pos = it == options.end() ? 0 : int32_t(std::distance(options.begin(), it));
+		int32_t next_pos = (pos + delta + int32_t(options.size())) % int32_t(options.size());
+		int32_t next = options[size_t(next_pos)];
+		if(field == 1)
+			command::configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_exempt_culture, next);
+		else
+			command::configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_exempt_religion, next);
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		add_movement_exempt_tooltip(state, contents, province);
+		if(!movement_exemptions_editable(state, province))
+			return;
+		if(field == 0)
+			text::add_line(state, contents, "MOVEMENT_EXEMPT_MIL_TOOLTIP");
+		else if(field == 1)
+			text::add_line(state, contents, "MOVEMENT_EXEMPT_CULTURE_TOOLTIP");
+		else
+			text::add_line(state, contents, "MOVEMENT_EXEMPT_RELIGION_TOOLTIP");
+	}
+};
+
 class movement_exempt_checkbox : public checkbox_button {
 public:
 	bool is_rebel = false;
@@ -3352,13 +3596,13 @@ public:
 	}
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		auto owner = state.world.province_get_nation_from_province_ownership(province);
-		disabled = !demographics::movement_control_in_domain(state, state.local_player_nation, owner)
-			|| !demographics::find_movement_control(state, province);
+		disabled = !state.local_player_nation || !movement_exemptions_editable(state, province);
 		checkbox_button::on_update(state);
 	}
 	void button_action(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
+		if(!state.local_player_nation || !movement_exemptions_editable(state, province))
+			return;
 		auto const* c = demographics::find_movement_control(state, province);
 		if(!c)
 			return;
@@ -3366,19 +3610,33 @@ public:
 		auto act = is_rebel ? command::movement_control_action::toggle_exempt_rebel : command::movement_control_action::toggle_exempt_nationalist;
 		command::configure_movement_control(state, state.local_player_nation, province, act, next ? 1 : 0);
 	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		add_movement_exempt_tooltip(state, contents, province);
+		if(!movement_exemptions_editable(state, province))
+			return;
+		text::add_line(state, contents, is_rebel ? "MOVEMENT_EXEMPT_REBEL_TOOLTIP" : "MOVEMENT_EXEMPT_NATIONALIST_TOOLTIP");
+	}
 };
 
 class movement_clear_button : public button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		auto owner = state.world.province_get_nation_from_province_ownership(province);
-		disabled = !demographics::movement_control_in_domain(state, state.local_player_nation, owner)
-			|| !demographics::find_movement_control(state, province);
+		movement_sync_draft(state, province);
+		disabled = !state.local_player_nation || !movement_control_usable(state, province)
+			|| (!demographics::find_movement_control(state, province) && !state.movement_control_draft_pending_ui);
 	}
 	void button_action(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
+		if(!state.local_player_nation || !movement_control_usable(state, province))
+			return;
 		command::configure_movement_control(state, state.local_player_nation, province, command::movement_control_action::clear_control, 0);
+		state.movement_control_draft_policy_ui = uint8_t(sys::movement_policy::none);
+		state.movement_control_draft_pending_ui = false;
 	}
 };
 
@@ -3393,9 +3651,9 @@ public:
 		}
 		auto crime = state.world.province_get_crime(province);
 		if(!crime) {
-			set_text(state, text::produce_simple_string(state, "CRIME_CURRENT_LABEL") + " " + text::produce_simple_string(state, "CRIME_NONE"));
+			set_text(state, text::produce_simple_string(state, "CRIME_NONE"));
 		} else {
-			set_text(state, text::produce_simple_string(state, "CRIME_CURRENT_LABEL") + " " + text::produce_simple_string(state, state.culture_definitions.crimes[crime].name));
+			set_text(state, text::produce_simple_string(state, state.culture_definitions.crimes[crime].name));
 		}
 	}
 };
@@ -3405,7 +3663,7 @@ public:
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
 		float pct = province::crime_fighting_efficiency(state, province) * 100.0f;
-		set_text(state, text::produce_simple_string(state, "CRIME_FIGHTING_LABEL") + " " + text::format_float(pct, 1) + "%");
+		set_text(state, text::format_float(pct, 1) + "%");
 	}
 };
 
@@ -3414,7 +3672,7 @@ public:
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
 		float pct = demographics::province_bureaucrat_share(state, province) * 100.0f;
-		set_text(state, text::produce_simple_string(state, "CRIME_ADMIN_SHARE_LABEL") + " " + text::format_float(pct, 2) + "% / 2.0%");
+		set_text(state, text::format_float(pct, 2) + "% / 2.0%");
 	}
 };
 
@@ -3424,7 +3682,7 @@ public:
 		auto province = retrieve<dcon::province_id>(state, parent);
 		auto const* entry = demographics::find_crime_control(state, province);
 		int32_t lvl = entry ? entry->admin_level : 0;
-		set_text(state, text::produce_simple_string(state, "CRIME_ADMIN_LEVEL_LABEL") + " " + std::to_string(lvl) + "/10 (+" + std::to_string(lvl * 2) + "%)");
+		set_text(state, std::to_string(lvl) + "/10 (+" + std::to_string(lvl * 2) + "%)");
 	}
 };
 
@@ -3443,6 +3701,11 @@ public:
 		auto province = retrieve<dcon::province_id>(state, parent);
 		auto const* entry = demographics::find_crime_control(state, province);
 		int32_t lvl = entry ? entry->admin_level : 0;
+		text::add_line(state, contents, "CRIME_INVEST_STORY");
+		if(entry && entry->admin_invest_cooldown_days > 0) {
+			text::add_line(state, contents, "CRIME_INVEST_COOLDOWN", text::variable_type::x, int32_t(entry->admin_invest_cooldown_days));
+			return;
+		}
 		if(lvl >= sys::public_safety_balance::admin_level_max) {
 			text::add_line(state, contents, "COMMON_MAX_LEVEL");
 			return;
@@ -3451,6 +3714,18 @@ public:
 		text::add_line(state, contents, "CRIME_INVEST_TOOLTIP", text::variable_type::x, text::format_float(cost, 0));
 		if(state.world.nation_get_stockpiles(state.local_player_nation, economy::money) < cost)
 			text::add_line(state, contents, "COMMON_NO_FUNDS");
+	}
+};
+
+class crime_invest_status_text : public simple_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto const* entry = demographics::find_crime_control(state, province);
+		if(entry && entry->admin_invest_cooldown_days > 0)
+			set_text(state, text::produce_simple_string(state, "CRIME_INVEST_STATUS_COOLDOWN"));
+		else
+			set_text(state, text::produce_simple_string(state, "CRIME_INVEST_STATUS_READY"));
 	}
 };
 
@@ -3467,6 +3742,7 @@ public:
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override { return tooltip_behavior::variable_tooltip; }
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
+		text::add_line(state, contents, "CRIME_OPERATION_STORY");
 		text::add_line(state, contents, "CRIME_OPERATION_TOOLTIP");
 		if(demographics::province_bureaucrat_share(state, province) < sys::public_safety_balance::bureaucrat_share_required)
 			text::add_line(state, contents, "CRIME_OPERATION_NO_ADMIN");
@@ -3476,6 +3752,14 @@ public:
 			if(entry->operation_cooldown_days > 0)
 				text::add_line(state, contents, "CRIME_OPERATION_COOLDOWN", text::variable_type::x, int32_t(entry->operation_cooldown_days));
 		}
+	}
+};
+
+class crime_start_button : public crime_operation_button {
+public:
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		text::add_line(state, contents, "CRIME_START_HEADER");
+		crime_operation_button::update_tooltip(state, x, y, contents);
 	}
 };
 
@@ -3619,6 +3903,7 @@ private:
 
 	static bool is_global_control(std::string_view name) noexcept {
 		return name == "campaign_background"
+			|| name == "deportation_active_button_style"
 			|| name == "close_button"
 			|| name == "deportation_tab_deportations_native"
 			|| name == "deportation_tab_movement_native"
@@ -3652,25 +3937,33 @@ private:
 			|| name == "deportation_filter_rebel_label"
 			|| name == "deportation_category_primary_native"
 			|| name == "deportation_category_accepted_native"
-			|| name == "deportation_category_nonaccepted_native";
+			|| name == "deportation_category_nonaccepted_native"
+			|| name == "deportation_start_native";
 	}
 public:
 	class tab_button : public button_element_base {
 	public:
 		deportation_tab target = deportation_tab::deportations;
 		int16_t base_y = 0;
+		dcon::gfx_object_id default_image;
 		void on_create(sys::state& state) noexcept override {
 			button_element_base::on_create(state);
 			base_y = base_data.position.y;
+			default_image = base_data.data.button.button_image;
 		}
 		void on_update(sys::state& state) noexcept override {
 			bool active = parent && static_cast<deportation_campaign_window*>(parent)->active_tab == target;
 			frame = active ? 1 : 0;
-			disabled = active;
+			disabled = false;
+			if(state.deportation_active_button_gfx_ui)
+				base_data.data.button.button_image = active ? state.deportation_active_button_gfx_ui : default_image;
 		}
 		void button_action(sys::state& state) noexcept override {
 			if(parent) {
-				static_cast<deportation_campaign_window*>(parent)->active_tab = target;
+				auto* w = static_cast<deportation_campaign_window*>(parent);
+				if(w->active_tab == target)
+					return;
+				w->active_tab = target;
 				parent->impl_on_update(state);
 			}
 		}
@@ -3684,6 +3977,11 @@ public:
 		tab3_controls.clear();
 		for(auto& c : children) {
 			auto name = state.to_string_view(c->base_data.name);
+			if(name == "deportation_active_button_style") {
+				state.deportation_active_button_gfx_ui = c->base_data.data.image.gfx_object;
+				c->set_visible(state, false);
+				continue;
+			}
 			if(is_global_control(name))
 				continue;
 			if(name.starts_with("movement_"))
@@ -3776,6 +4074,8 @@ public:
 		}
 		if(name == "deportation_stop_native")
 			return make_element_by_type<deportation_stop_button>(state, id);
+		if(name == "deportation_start_native")
+			return make_element_by_type<deportation_start_button>(state, id);
 		if(name == "campaign_culture_value_native" || name == "campaign_pop_type_value_native"
 				|| name == "campaign_religion_value_native" || name == "campaign_daily_value_native"
 				|| name == "campaign_remaining_value_native" || name == "campaign_min_mil_value_native")
@@ -3817,8 +4117,27 @@ public:
 			ptr->is_rebel = true;
 			return ptr;
 		}
+		if(name == "movement_start_native")
+			return make_element_by_type<movement_start_button>(state, id);
 		if(name == "movement_clear_native")
 			return make_element_by_type<movement_clear_button>(state, id);
+		if(name == "movement_mil_prev_native" || name == "movement_mil_next_native"
+				|| name == "movement_culture_prev_native" || name == "movement_culture_next_native"
+				|| name == "movement_religion_prev_native" || name == "movement_religion_next_native") {
+			auto ptr = make_element_by_type<movement_exempt_step_button>(state, id);
+			ptr->delta = name.ends_with("_prev_native") ? -1 : 1;
+			if(name.starts_with("movement_mil_"))
+				ptr->field = 0;
+			else if(name.starts_with("movement_culture_"))
+				ptr->field = 1;
+			else
+				ptr->field = 2;
+			return ptr;
+		}
+		if(name == "crime_invest_status_native")
+			return make_element_by_type<crime_invest_status_text>(state, id);
+		if(name == "crime_start_native")
+			return make_element_by_type<crime_start_button>(state, id);
 		if(name == "crime_current_name_native")
 			return make_element_by_type<crime_current_name_text>(state, id);
 		if(name == "crime_fighting_percent_native")

@@ -578,6 +578,8 @@ spriteTypes = {
 	spriteType = { name = "GFX_deportation_culture_accepted" texturefile = "assets\\deportation_culture_accepted.png" }
 	spriteType = { name = "GFX_deportation_culture_nonaccepted" texturefile = "assets\\deportation_culture_nonaccepted.png" }
 	spriteType = { name = "GFX_deportation_start" texturefile = "assets\\button_standard_200.dds" }
+	spriteType = { name = "GFX_deportation_start_active" texturefile = "assets\\deportation_button_active.png" }
+	spriteType = { name = "GFX_deportation_start_check" texturefile = "assets\\deportation_start_check.png" }
 	spriteType = { name = "GFX_deportation_stop" texturefile = "assets\\slider_stop.tga" }
 	spriteType = { name = "GFX_deportation_slider" texturefile = "assets\\scrollbar_slider.dds" }
 	spriteType = { name = "GFX_deportation_track" texturefile = "assets\\bg_horizontal_slider_280.dds" }

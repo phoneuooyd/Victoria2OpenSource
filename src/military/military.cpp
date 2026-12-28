@@ -4676,6 +4676,68 @@ void update_battle_leaders(sys::state& state, dcon::naval_battle_id b) {
 	state.world.defending_admiral_set_admiral(ab, d_lid);
 }
 
+// Detach an army from its battle without ending the battle: clears participation,
+// purges the army's regiments from all battle lines/reserves and refreshes leaders.
+// Used before deleting units (e.g. nation cleanup) -- cleanup_army asserts no participation.
+void detach_from_battle(sys::state& state, dcon::army_id a, dcon::land_battle_id b) {
+	state.world.army_set_battle_from_army_battle_participation(a, dcon::land_battle_id{});
+	for(auto reg : state.world.army_get_army_membership(a)) {
+		{
+			auto& line = state.world.land_battle_get_attacker_front_line(b);
+			for(auto& lr : line) {
+				if(lr == reg.get_regiment())
+					lr = dcon::regiment_id{};
+			}
+		}
+		{
+			auto& line = state.world.land_battle_get_attacker_back_line(b);
+			for(auto& lr : line) {
+				if(lr == reg.get_regiment())
+					lr = dcon::regiment_id{};
+			}
+		}
+		{
+			auto& line = state.world.land_battle_get_defender_front_line(b);
+			for(auto& lr : line) {
+				if(lr == reg.get_regiment())
+					lr = dcon::regiment_id{};
+			}
+		}
+		{
+			auto& line = state.world.land_battle_get_defender_back_line(b);
+			for(auto& lr : line) {
+				if(lr == reg.get_regiment())
+					lr = dcon::regiment_id{};
+			}
+		}
+		auto res = state.world.land_battle_get_reserves(b);
+		for(uint32_t i = res.size(); i-- > 0;) {
+			if(res[i].regiment == reg.get_regiment()) {
+				res[i] = res[res.size() - 1];
+				res.pop_back();
+			}
+		}
+	}
+
+	update_battle_leaders(state, b);
+}
+
+// Detach a navy from its battle without ending the battle: clears participation,
+// removes the navy's ships from battle slots and refreshes leaders.
+void detach_from_battle(sys::state& state, dcon::navy_id n, dcon::naval_battle_id b) {
+	state.world.navy_set_battle_from_navy_battle_participation(n, dcon::naval_battle_id{});
+	for(auto shp : state.world.navy_get_navy_membership(n)) {
+		for(auto& s : state.world.naval_battle_get_slots(b)) {
+			if(s.ship == shp.get_ship()) {
+				s.ship = dcon::ship_id{};
+				s.flags &= ~s.mode_mask;
+				s.flags |= s.mode_retreated;
+			}
+		}
+	}
+	update_battle_leaders(state, b);
+}
+
 void cleanup_army(sys::state& state, dcon::army_id n) {
 	assert(!state.world.army_get_battle_from_army_battle_participation(n));
 
@@ -4790,6 +4852,8 @@ void end_battle(sys::state& state, dcon::land_battle_id b, battle_result result)
 
 	auto make_leaderless = [&](dcon::army_id a) {
 		state.world.army_set_controller_from_army_rebel_control(a, dcon::rebel_faction_id{});
+		state.world.army_set_controller_from_army_control(a, dcon::nation_id{});
+		state.world.army_set_owner_from_army_ownership(a, dcon::nation_id{});
 		state.world.army_set_is_retreating(a, true);
 	};
 
@@ -4797,10 +4861,10 @@ void end_battle(sys::state& state, dcon::land_battle_id b, battle_result result)
 	auto d_nation = get_land_battle_lead_defender(state, b);
 
 	for(auto n : state.world.land_battle_get_army_battle_participation(b)) {
-		auto nation_owner = state.world.army_get_controller_from_army_control(n.get_army());
+		auto nation_owner = get_owner_of_unit(state, n.get_army());
 
 		auto role_in_war = bool(war)
-			? get_role(state, war, n.get_army().get_controller_from_army_control())
+			? get_role(state, war, nation_owner)
 			: (bool(nation_owner) ? war_role::defender : war_role::attacker);
 
 		bool battle_attacker = (role_in_war == war_role::attacker) == state.world.land_battle_get_war_attacker_is_attacker(b);
@@ -4994,7 +5058,7 @@ void end_battle(sys::state& state, dcon::naval_battle_id b, battle_result result
 	auto d_nation = get_naval_battle_lead_defender(state, b);
 
 	for(auto n : state.world.naval_battle_get_navy_battle_participation(b)) {
-		auto role_in_war = get_role(state, war, n.get_navy().get_controller_from_navy_control());
+		auto role_in_war = get_role(state, war, get_owner_of_unit(state, n.get_navy()));
 		bool battle_attacker = (role_in_war == war_role::attacker) == state.world.naval_battle_get_war_attacker_is_attacker(b);
 
 
@@ -5012,20 +5076,26 @@ void end_battle(sys::state& state, dcon::naval_battle_id b, battle_result result
 			}
 		}
 
+		auto zero_out_controller = [&]() {
+			n.get_navy().set_controller_from_navy_control(dcon::nation_id{});
+			n.get_navy().set_owner_from_navy_ownership(dcon::nation_id{});
+			n.get_navy().set_is_retreating(true);
+		};
+
 		if(battle_attacker && result == battle_result::defender_won) {
 			if(!can_retreat_from_battle(state, b)) {
-				n.get_navy().set_is_retreating(true);
+				zero_out_controller();
 			} else {
 				if(!retreat(state, n.get_navy())) {
-					n.get_navy().set_is_retreating(true);
+					zero_out_controller();
 				}
 			}
 		} else if(!battle_attacker && result == battle_result::attacker_won) {
 			if(!can_retreat_from_battle(state, b)) {
-				n.get_navy().set_is_retreating(true);
+				zero_out_controller();
 			} else {
 				if(!retreat(state, n.get_navy())) {
-					n.get_navy().set_is_retreating(true);
+					zero_out_controller();
 				}
 			}
 		} else {
@@ -5421,19 +5491,19 @@ void apply_regiment_damage(sys::state& state) {
 			if(current_strength <= 0.0f) {
 				// When a rebel regiment is destroyed, divide the militancy of the backing pop by define:REDUCTION_AFTER_DEFEAT.
 				auto army = state.world.regiment_get_army_from_army_membership(s);
-				auto controller = state.world.army_get_controller_from_army_control(army);
+				auto owner = get_owner_of_unit(state, army);
 				auto pop_backer = state.world.regiment_get_pop_from_regiment_source(s);
 
-				if(!controller) {
+				if(!owner) {
 					if(pop_backer) {
 						auto mil = pop_demographics::get_militancy(state, pop_backer) / state.defines.reduction_after_defeat;
 						pop_demographics::set_militancy(state, pop_backer, mil);
 					}
 				} else {
-					auto maxr = state.world.nation_get_recruitable_regiments(controller);
+					auto maxr = state.world.nation_get_recruitable_regiments(owner);
 					if(maxr > 0 && pop_backer) {
-						auto& wex = state.world.nation_get_war_exhaustion(controller);
-						wex = std::min(wex + 0.5f / float(maxr), state.world.nation_get_modifier_values(controller, sys::national_mod_offsets::max_war_exhaustion));
+						auto& wex = state.world.nation_get_war_exhaustion(owner);
+						wex = std::min(wex + 0.5f / float(maxr), state.world.nation_get_modifier_values(owner, sys::national_mod_offsets::max_war_exhaustion));
 					}
 				}
 
@@ -5469,7 +5539,7 @@ void apply_regiment_damage(sys::state& state) {
 						}
 					}
 				}
-				if(!controller || state.world.pop_get_size(pop_backer) < 1000.0f)
+				if(!owner || state.world.pop_get_size(pop_backer) < 1000.0f)
 					state.world.delete_regiment(s);
 				else
 					current_strength = 0.0f;

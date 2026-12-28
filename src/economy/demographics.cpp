@@ -4629,10 +4629,12 @@ void update_public_safety(sys::state& state) {
 			--c.operation_bonus_days;
 		if(c.operation_cooldown_days > 0)
 			--c.operation_cooldown_days;
+		if(c.admin_invest_cooldown_days > 0)
+			--c.admin_invest_cooldown_days;
 	}
 	state.crime_controls.erase(
 		std::remove_if(state.crime_controls.begin(), state.crime_controls.end(), [](auto const& c) {
-			return c.admin_level == 0 && c.operation_bonus_days == 0 && c.operation_cooldown_days == 0;
+			return c.admin_level == 0 && c.operation_bonus_days == 0 && c.operation_cooldown_days == 0 && c.admin_invest_cooldown_days == 0;
 		}),
 		state.crime_controls.end());
 
