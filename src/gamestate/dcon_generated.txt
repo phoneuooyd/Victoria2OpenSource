@@ -1984,6 +1984,23 @@ relationship{
 }
 
 relationship{
+	name{ army_ownership }
+	tag{ save }
+
+	link{
+		object{army}
+		name{army}
+		type{unique}
+	}
+	link{
+		object{nation}
+		name{owner}
+		type{many}
+		index_storage{array}
+	}
+}
+
+relationship{
 	name{ army_rebel_control }
 	tag{ save }
 
@@ -2063,6 +2080,23 @@ relationship{
 	link{
 		object{nation}
 		name{controller}
+		type{many}
+		index_storage{array}
+	}
+}
+
+relationship{
+	name{ navy_ownership }
+	tag{ save }
+
+	link{
+		object{navy}
+		name{navy}
+		type{unique}
+	}
+	link{
+		object{nation}
+		name{owner}
 		type{many}
 		index_storage{array}
 	}
@@ -3866,6 +3900,11 @@ object {
 		type{ uint16_t }
 	}
 	property {
+		name{ overlord_commanding_units }
+		type{ bitfield }
+		tag{ save }
+	}
+	property {
 		name{ averge_land_unit_score }
 		type{ float }
 	}
@@ -4271,6 +4310,16 @@ relationship{
 	property{
 		name{ interested_in_alliance }
 		type{ bitfield }
+		tag{ save }
+	}
+	property{
+		name{ embargo }
+		type{ bitfield }
+		tag{ save }
+	}
+	property{
+		name{ no_tariffs_until }
+		type{ sys::date }
 		tag{ save }
 	}
 }

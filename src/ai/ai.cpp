@@ -364,6 +364,22 @@ void explain_ai_access_reasons(sys::state& state, dcon::nation_id target, text::
 	text::add_line_with_condition(state, contents, "ai_access_1", ai_will_grant_access(state, target, state.local_player_nation), indent);
 }
 
+bool ai_will_accept_free_trade(sys::state& state, dcon::nation_id target, dcon::nation_id from) {
+	if(state.world.nation_get_ai_rival(target) == from)
+		return false;
+	if(state.world.nation_get_ai_rival(from) == target)
+		return false;
+	if(military::are_at_war(state, target, from))
+		return false;
+	auto rel_1 = state.world.get_unilateral_relationship_by_unilateral_pair(target, from);
+	if(rel_1 && state.world.unilateral_relationship_get_embargo(rel_1))
+		return false;
+	auto rel_2 = state.world.get_unilateral_relationship_by_unilateral_pair(from, target);
+	if(rel_2 && state.world.unilateral_relationship_get_embargo(rel_2))
+		return false;
+	return true;
+}
+
 void update_ai_research(sys::state& state) {
 	auto ymd_date = state.current_date.to_ymd(state.start_date);
 	auto year = uint32_t(ymd_date.year);
@@ -5257,7 +5273,10 @@ void new_units_and_merging(sys::state& state) {
 					float nearest_distance = 1.0f;
 
 					// find army to merge with
+					auto ar_owner = military::get_owner_of_unit(state, ar.id);
 					for(auto o : controller.get_army_control()) {
+						if(military::get_owner_of_unit(state, o.get_army().id) != ar_owner)
+							continue;
 						auto other_location = o.get_army().get_location_from_army_location();
 						auto sdist = province::sorting_distance(state, other_location, location);
 						if(army_activity(o.get_army().get_ai_activity()) == army_activity::on_guard
