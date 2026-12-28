@@ -3102,11 +3102,6 @@ public:
 				set_text(state, text::produce_simple_string(state, state.world.religion_get_name(campaign->religion)));
 			else
 				set_text(state, text::produce_simple_string(state, "DEPORTATION_ALL_FILTER"));
-		} else if(name == "campaign_min_mil_value_native") {
-			if(campaign && campaign->min_militancy > 0)
-				set_text(state, ">" + std::to_string(campaign->min_militancy));
-			else
-				set_text(state, "-");
 		} else {
 			if(campaign && campaign->culture)
 				set_text(state, text::produce_simple_string(state, state.world.culture_get_name(campaign->culture)));
@@ -3128,8 +3123,6 @@ public:
 			text::add_line(state, contents, "DEPORTATION_POP_TYPE_TOOLTIP");
 		} else if(name == "campaign_religion_value_native") {
 			text::add_line(state, contents, "DEPORTATION_RELIGION_TOOLTIP");
-		} else if(name == "campaign_min_mil_value_native") {
-			text::add_line(state, contents, "DEPORTATION_MIN_MIL_TOOLTIP");
 		} else {
 			text::add_line(state, contents, "DEPORTATION_CULTURE_TOOLTIP");
 		}
@@ -3511,79 +3504,6 @@ public:
 	}
 };
 
-class movement_exempt_step_button : public button_element_base {
-public:
-	uint8_t field = 0; // 0 militancy, 1 culture, 2 religion
-	int32_t delta = -1;
-
-	void on_update(sys::state& state) noexcept override {
-		auto province = retrieve<dcon::province_id>(state, parent);
-		disabled = !state.local_player_nation || !movement_exemptions_editable(state, province);
-	}
-	void button_action(sys::state& state) noexcept override {
-		auto province = retrieve<dcon::province_id>(state, parent);
-		if(!state.local_player_nation || !movement_exemptions_editable(state, province))
-			return;
-		auto const* c = demographics::find_movement_control(state, province);
-		if(!c)
-			return;
-		if(field == 0) {
-			int32_t next = std::clamp(int32_t(c->exempt_militancy) + delta, 0, 9);
-			command::configure_movement_control(state, state.local_player_nation, province,
-				command::movement_control_action::set_exempt_militancy, next);
-			return;
-		}
-		std::vector<int32_t> options;
-		options.push_back(-1);
-		if(field == 1) {
-			for(auto pl : state.world.province_get_pop_location(province)) {
-				auto id = pl.get_pop().get_culture();
-				if(id && std::find(options.begin(), options.end(), int32_t(id.id.index())) == options.end())
-					options.push_back(int32_t(id.id.index()));
-			}
-			if(c->exempt_culture && std::find(options.begin(), options.end(), int32_t(c->exempt_culture.index())) == options.end())
-				options.push_back(int32_t(c->exempt_culture.index()));
-		} else {
-			for(auto pl : state.world.province_get_pop_location(province)) {
-				auto id = pl.get_pop().get_religion();
-				if(id && std::find(options.begin(), options.end(), int32_t(id.id.index())) == options.end())
-					options.push_back(int32_t(id.id.index()));
-			}
-			if(c->exempt_religion && std::find(options.begin(), options.end(), int32_t(c->exempt_religion.index())) == options.end())
-				options.push_back(int32_t(c->exempt_religion.index()));
-		}
-		std::sort(options.begin(), options.end());
-		int32_t current = field == 1
-			? (c->exempt_culture ? int32_t(c->exempt_culture.index()) : -1)
-			: (c->exempt_religion ? int32_t(c->exempt_religion.index()) : -1);
-		auto it = std::find(options.begin(), options.end(), current);
-		int32_t pos = it == options.end() ? 0 : int32_t(std::distance(options.begin(), it));
-		int32_t next_pos = (pos + delta + int32_t(options.size())) % int32_t(options.size());
-		int32_t next = options[size_t(next_pos)];
-		if(field == 1)
-			command::configure_movement_control(state, state.local_player_nation, province,
-				command::movement_control_action::set_exempt_culture, next);
-		else
-			command::configure_movement_control(state, state.local_player_nation, province,
-				command::movement_control_action::set_exempt_religion, next);
-	}
-	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
-	}
-	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		auto province = retrieve<dcon::province_id>(state, parent);
-		add_movement_exempt_tooltip(state, contents, province);
-		if(!movement_exemptions_editable(state, province))
-			return;
-		if(field == 0)
-			text::add_line(state, contents, "MOVEMENT_EXEMPT_MIL_TOOLTIP");
-		else if(field == 1)
-			text::add_line(state, contents, "MOVEMENT_EXEMPT_CULTURE_TOOLTIP");
-		else
-			text::add_line(state, contents, "MOVEMENT_EXEMPT_RELIGION_TOOLTIP");
-	}
-};
-
 class movement_exempt_checkbox : public checkbox_button {
 public:
 	bool is_rebel = false;
@@ -3918,19 +3838,16 @@ private:
 			|| name == "campaign_religion_slider_label"
 			|| name == "campaign_daily_slider_label"
 			|| name == "campaign_total_slider_label"
-			|| name == "campaign_min_mil_label"
 			|| name == "campaign_culture_value_native"
 			|| name == "campaign_pop_type_value_native"
 			|| name == "campaign_religion_value_native"
 			|| name == "campaign_daily_value_native"
 			|| name == "campaign_remaining_value_native"
-			|| name == "campaign_min_mil_value_native"
 			|| name == "deportation_culture_slider_native"
 			|| name == "deportation_pop_type_slider_native"
 			|| name == "deportation_religion_slider_native"
 			|| name == "deportation_daily_slider_native"
 			|| name == "deportation_total_slider_native"
-			|| name == "deportation_min_mil_slider_native"
 			|| name == "deportation_filter_nationalist_native"
 			|| name == "deportation_filter_nationalist_label"
 			|| name == "deportation_filter_rebel_native"
@@ -4078,7 +3995,7 @@ public:
 			return make_element_by_type<deportation_start_button>(state, id);
 		if(name == "campaign_culture_value_native" || name == "campaign_pop_type_value_native"
 				|| name == "campaign_religion_value_native" || name == "campaign_daily_value_native"
-				|| name == "campaign_remaining_value_native" || name == "campaign_min_mil_value_native")
+				|| name == "campaign_remaining_value_native")
 			return make_element_by_type<deportation_slider_value_text>(state, id);
 		if(name == "deportation_category_primary_native" || name == "deportation_category_accepted_native"
 				|| name == "deportation_category_nonaccepted_native")
@@ -4121,19 +4038,6 @@ public:
 			return make_element_by_type<movement_start_button>(state, id);
 		if(name == "movement_clear_native")
 			return make_element_by_type<movement_clear_button>(state, id);
-		if(name == "movement_mil_prev_native" || name == "movement_mil_next_native"
-				|| name == "movement_culture_prev_native" || name == "movement_culture_next_native"
-				|| name == "movement_religion_prev_native" || name == "movement_religion_next_native") {
-			auto ptr = make_element_by_type<movement_exempt_step_button>(state, id);
-			ptr->delta = name.ends_with("_prev_native") ? -1 : 1;
-			if(name.starts_with("movement_mil_"))
-				ptr->field = 0;
-			else if(name.starts_with("movement_culture_"))
-				ptr->field = 1;
-			else
-				ptr->field = 2;
-			return ptr;
-		}
 		if(name == "crime_invest_status_native")
 			return make_element_by_type<crime_invest_status_text>(state, id);
 		if(name == "crime_start_native")

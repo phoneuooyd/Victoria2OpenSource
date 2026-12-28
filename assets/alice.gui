@@ -5408,13 +5408,11 @@ guiTypes = {
 		instantTextBoxType = { name = "campaign_religion_slider_label" position = { x = 18 y = 134 } font = "Arial14_black" text = "DEPORTATION_RELIGION_LABEL" maxsize = { 110 18 } format = left }
 		instantTextBoxType = { name = "campaign_daily_slider_label" position = { x = 18 y = 153 } font = "Arial14_black" text = "DEPORTATION_DAILY_LABEL" maxsize = { 110 18 } format = left }
 		instantTextBoxType = { name = "campaign_total_slider_label" position = { x = 18 y = 172 } font = "Arial14_black" text = "DEPORTATION_REMAINING_LABEL" maxsize = { 110 18 } format = left }
-		instantTextBoxType = { name = "campaign_min_mil_label" position = { x = 18 y = 191 } font = "Arial14_black" text = "DEPORTATION_MIN_MIL_LABEL" maxsize = { 110 18 } format = left }
 		instantTextBoxType = { name = "campaign_culture_value_native" position = { x = 436 y = 96 } font = "Arial14_black" text = "-" maxsize = { 98 18 } format = right }
 		instantTextBoxType = { name = "campaign_pop_type_value_native" position = { x = 436 y = 115 } font = "Arial14_black" text = "-" maxsize = { 98 18 } format = right }
 		instantTextBoxType = { name = "campaign_religion_value_native" position = { x = 436 y = 134 } font = "Arial14_black" text = "-" maxsize = { 98 18 } format = right }
 		instantTextBoxType = { name = "campaign_daily_value_native" position = { x = 436 y = 153 } font = "Arial14_black" text = "0" maxsize = { 98 18 } format = right }
 		instantTextBoxType = { name = "campaign_remaining_value_native" position = { x = 436 y = 172 } font = "Arial14_black" text = "0" maxsize = { 98 18 } format = right }
-		instantTextBoxType = { name = "campaign_min_mil_value_native" position = { x = 436 y = 191 } font = "Arial14_black" text = "-" maxsize = { 98 18 } format = right }
 		checkboxType = { name = "deportation_filter_nationalist_native" position = { x = 130 y = 210 } quadTextureSprite = "GFX_checkbox_default" tooltip = "DEPORTATION_ONLY_ORGS_TOOLTIP" }
 		instantTextBoxType = { name = "deportation_filter_nationalist_label" position = { x = 156 y = 212 } font = "Arial14_black" text = "DEPORTATION_ONLY_NATIONALIST" maxsize = { 160 18 } format = left }
 		checkboxType = { name = "deportation_filter_rebel_native" position = { x = 310 y = 210 } quadTextureSprite = "GFX_checkbox_default" tooltip = "DEPORTATION_ONLY_ORGS_TOOLTIP" }
@@ -5433,17 +5431,11 @@ guiTypes = {
 		guiButtonType = { name = "movement_policy_lockdown_native" position = { x = 408 y = 78 } size = { 124 22 } quadTextureSprite = "GFX_deportation_start" buttonText = "MOVEMENT_POLICY_LOCKDOWN" buttonFont = "Arial14" tooltip = "MOVEMENT_POLICY_LOCKDOWN_TOOLTIP" }
 		instantTextBoxType = { name = "movement_status_native" position = { x = 18 y = 104 } font = "Arial16_black" text = "MOVEMENT_STATUS_NONE" maxsize = { 514 20 } format = centre }
 		instantTextBoxType = { name = "movement_mil_label" position = { x = 18 y = 130 } font = "Arial14_black" text = "MOVEMENT_EXEMPT_MIL_LABEL" maxsize = { 160 18 } format = left }
-		guiButtonType = { name = "movement_mil_prev_native" position = { x = 382 y = 129 } size = { 20 20 } quadTextureSprite = "GFX_deportation_arrow_left" }
 		instantTextBoxType = { name = "movement_mil_value_native" position = { x = 404 y = 131 } font = "Arial14_black" text = "-" maxsize = { 72 18 } format = centre }
-		guiButtonType = { name = "movement_mil_next_native" position = { x = 478 y = 129 } size = { 20 20 } quadTextureSprite = "GFX_deportation_arrow_right" }
 		instantTextBoxType = { name = "movement_culture_label" position = { x = 18 y = 152 } font = "Arial14_black" text = "MOVEMENT_EXEMPT_CULTURE_LABEL" maxsize = { 160 18 } format = left }
-		guiButtonType = { name = "movement_culture_prev_native" position = { x = 382 y = 151 } size = { 20 20 } quadTextureSprite = "GFX_deportation_arrow_left" }
 		instantTextBoxType = { name = "movement_culture_value_native" position = { x = 404 y = 153 } font = "Arial14_black" text = "MOVEMENT_ANY" maxsize = { 72 18 } format = centre }
-		guiButtonType = { name = "movement_culture_next_native" position = { x = 478 y = 151 } size = { 20 20 } quadTextureSprite = "GFX_deportation_arrow_right" }
 		instantTextBoxType = { name = "movement_religion_label" position = { x = 18 y = 174 } font = "Arial14_black" text = "MOVEMENT_EXEMPT_RELIGION_LABEL" maxsize = { 160 18 } format = left }
-		guiButtonType = { name = "movement_religion_prev_native" position = { x = 382 y = 173 } size = { 20 20 } quadTextureSprite = "GFX_deportation_arrow_left" }
 		instantTextBoxType = { name = "movement_religion_value_native" position = { x = 404 y = 175 } font = "Arial14_black" text = "MOVEMENT_ANY" maxsize = { 72 18 } format = centre }
-		guiButtonType = { name = "movement_religion_next_native" position = { x = 478 y = 173 } size = { 20 20 } quadTextureSprite = "GFX_deportation_arrow_right" }
 		checkboxType = { name = "movement_exempt_nationalist_native" position = { x = 130 y = 194 } quadTextureSprite = "GFX_checkbox_default" tooltip = "MOVEMENT_EXEMPT_NATIONALIST_TOOLTIP" }
 		instantTextBoxType = { name = "movement_exempt_nationalist_label" position = { x = 156 y = 196 } font = "Arial14_black" text = "MOVEMENT_EXEMPT_NATIONALIST" maxsize = { 160 18 } format = left }
 		checkboxType = { name = "movement_exempt_rebel_native" position = { x = 310 y = 194 } quadTextureSprite = "GFX_checkbox_default" tooltip = "MOVEMENT_EXEMPT_REBEL_TOOLTIP" }
@@ -5569,23 +5561,6 @@ guiTypes = {
 		position = { x = 130 y = 170 }
 		maxValue = 65535
 		stepSize = 25
-		horizontal = 1
-		slider = "slider"
-		track = "track"
-		leftbutton = "left"
-		rightbutton = "right"
-		guiButtonType = { name = "slider" quadTextureSprite = "GFX_deportation_slider" position = { 0 0 } }
-		guiButtonType = { name = "track" quadTextureSprite = "GFX_deportation_track" position = { 0 0 } }
-		guiButtonType = { name = "left" quadTextureSprite = "GFX_deportation_arrow_left" position = { 0 0 } }
-		guiButtonType = { name = "right" quadTextureSprite = "GFX_deportation_arrow_right" position = { 280 0 } }
-	}
-	scrollbarType = {
-		name = "deportation_min_mil_slider_native"
-		extends = "deportation_campaign_window_native"
-		size = { 300 20 }
-		position = { x = 130 y = 189 }
-		maxValue = 9
-		stepSize = 1
 		horizontal = 1
 		slider = "slider"
 		track = "track"

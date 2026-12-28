@@ -1344,8 +1344,6 @@ DEPORTATION_PENDING_TAG;pending
 DEPORTATION_TAB_DEPORTATIONS;Deportations
 DEPORTATION_TAB_MOVEMENT;Movement Control
 DEPORTATION_TAB_CRIME;Crime Control
-DEPORTATION_MIN_MIL_LABEL;Militancy
-DEPORTATION_MIN_MIL_TOOLTIP;Militancy > threshold; threshold 0 disables the filter.
 DEPORTATION_ONLY_NATIONALIST;Nationalist only
 DEPORTATION_ONLY_REBEL;Rebel only
 DEPORTATION_ONLY_ORGS_TOOLTIP;Checking both means nationalist OR rebel. Nationalist members belong to an independence movement or a pan-nationalist rebel faction.

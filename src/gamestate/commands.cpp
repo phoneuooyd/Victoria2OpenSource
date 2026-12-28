@@ -4153,11 +4153,9 @@ bool can_configure_deportation_campaign(sys::state& state, dcon::nation_id sourc
 	}
 	if(!campaign && (action == deportation_config_action::set_daily_rate || action == deportation_config_action::set_total
 			|| action == deportation_config_action::set_culture || action == deportation_config_action::set_pop_type
-			|| action == deportation_config_action::set_religion || action == deportation_config_action::set_min_militancy
+			|| action == deportation_config_action::set_religion
 			|| action == deportation_config_action::set_only_nationalist || action == deportation_config_action::set_only_rebel))
 		return false;
-	if(action == deportation_config_action::set_min_militancy)
-		return value >= 0 && value <= 9;
 	if(action == deportation_config_action::set_only_nationalist || action == deportation_config_action::set_only_rebel)
 		return value == 0 || value == 1;
 	if(action == deportation_config_action::set_daily_rate || action == deportation_config_action::set_total)
@@ -4295,8 +4293,6 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 		campaign->pop_type = value < 0 ? dcon::pop_type_id{} : dcon::pop_type_id(dcon::pop_type_id::value_base_t(value));
 	} else if(action == deportation_config_action::set_religion) {
 		campaign->religion = value < 0 ? dcon::religion_id{} : dcon::religion_id(dcon::religion_id::value_base_t(value));
-	} else if(action == deportation_config_action::set_min_militancy) {
-		campaign->min_militancy = uint8_t(std::clamp(value, 0, 9));
 	} else if(action == deportation_config_action::set_only_nationalist) {
 		campaign->only_nationalist_members = value != 0;
 	} else if(action == deportation_config_action::set_only_rebel) {
@@ -4310,7 +4306,6 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 		auto max_daily = value > 0 ? std::max(1, value / 10) : 0;
 		campaign->daily_rate = std::min(campaign->daily_rate, max_daily);
 	}
-	campaign->active = !campaign->source_provinces.empty() && campaign->remaining_people > 0 && campaign->daily_rate > 0;
 }
 
 void configure_movement_control(sys::state& state, dcon::nation_id source, dcon::province_id province, movement_control_action action, int32_t value) {
