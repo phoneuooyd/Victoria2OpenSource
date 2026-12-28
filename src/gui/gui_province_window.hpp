@@ -3854,8 +3854,7 @@ private:
 			|| name == "deportation_filter_rebel_label"
 			|| name == "deportation_category_primary_native"
 			|| name == "deportation_category_accepted_native"
-			|| name == "deportation_category_nonaccepted_native"
-			|| name == "deportation_start_native";
+			|| name == "deportation_category_nonaccepted_native";
 	}
 public:
 	class tab_button : public button_element_base {
