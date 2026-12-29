@@ -377,6 +377,9 @@ bool ai_will_accept_free_trade(sys::state& state, dcon::nation_id target, dcon::
 	auto rel_2 = state.world.get_unilateral_relationship_by_unilateral_pair(from, target);
 	if(rel_2 && state.world.unilateral_relationship_get_embargo(rel_2))
 		return false;
+	auto dip_rel = state.world.get_diplomatic_relation_by_diplomatic_pair(target, from);
+	if(!dip_rel || state.world.diplomatic_relation_get_value(dip_rel) < 75.f)
+		return false;
 	return true;
 }
 

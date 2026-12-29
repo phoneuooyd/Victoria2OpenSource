@@ -473,7 +473,7 @@ struct player_data { // currently this data is serialized via memcpy, to make su
 };
 
 struct deportation_balance {
-	static constexpr float money_per_person = 100.0f;
+	static constexpr float money_per_person = 10.0f;
 	static constexpr float infamy_per_10000 = 1.0f;
 
 	static constexpr float source_consciousness_per_day = 0.02f;
@@ -486,7 +486,7 @@ struct deportation_balance {
 	static constexpr int32_t ruling_party_penalty_days = 365;
 	static constexpr float ruling_party_penalty_cap = 0.50f;
 
-	static constexpr float admin_fee_per_campaign = 5000.0f;
+	static constexpr float admin_fee_per_campaign = 500.0f;
 	static constexpr int32_t transport_min_days = 2;
 	static constexpr int32_t transport_max_days = 30;
 	static constexpr int32_t transport_unreachable_edges = 60;

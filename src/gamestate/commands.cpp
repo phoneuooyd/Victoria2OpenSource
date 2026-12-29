@@ -4219,6 +4219,7 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 	if(action == deportation_config_action::stop_all) {
 		state.deportation_campaigns.erase(std::remove_if(state.deportation_campaigns.begin(), state.deportation_campaigns.end(), [&](auto const& c) { return c.owner == source; }), state.deportation_campaigns.end());
 		state.deportation_received_by_province.clear();
+		demographics::refresh_deportation_province_modifiers(state);
 		return;
 	}
 	if(action == deportation_config_action::start_campaign) {
@@ -4226,6 +4227,7 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 			campaign->active = true;
 			campaign->stalled_no_funds = false;
 		}
+		demographics::refresh_deportation_province_modifiers(state);
 		return;
 	}
 	auto campaign = find_deportation_campaign(state, source, source_state);
@@ -4306,6 +4308,7 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 		auto max_daily = value > 0 ? std::max(1, value / 10) : 0;
 		campaign->daily_rate = std::min(campaign->daily_rate, max_daily);
 	}
+	demographics::refresh_deportation_province_modifiers(state);
 }
 
 void configure_movement_control(sys::state& state, dcon::nation_id source, dcon::province_id province, movement_control_action action, int32_t value) {

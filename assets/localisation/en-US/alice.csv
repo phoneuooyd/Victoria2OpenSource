@@ -1467,6 +1467,7 @@ free_trade_explain_7;We are at peace with them
 free_trade_explain_8;We have at least $x$ diplomatic points
 free_trade_explain_9;The target AI is not our rival
 free_trade_explain_10;We are not the target AI's rival
+free_trade_explain_12;The target AI has at least 75 relations with us
 free_trade_explain_11;The target AI accepts the trade agreement
 free_trade_status_inactive;We have no active trade agreement with $target$
 free_trade_status_until;Trade agreement in effect until ?Y$date$?!
@@ -1485,3 +1486,7 @@ embargo_explain_lift_free;Lifting an embargo is free
 embargo_status_active;We are currently embargoing $target$
 embargo_status_inactive;We are not embargoing $target$
 embargo_status_they_active;$target$ is currently embargoing us
+alice_deportation_source;Deportation Source
+alice_deportation_source_desc;Pops are being deported from this province under an active deportation campaign.
+alice_deportation_destination;Deportation Destination
+alice_deportation_destination_desc;Pops are being relocated into this province under an active deportation campaign.
