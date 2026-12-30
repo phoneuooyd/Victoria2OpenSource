@@ -4165,6 +4165,7 @@ void state::single_game_tick() {
 		case 1:
 			nations::update_monthly_points(*this);
 			economy::prune_factories(*this);
+			province::monthly_core_update(*this);
 			break;
 		case 2:
 			province::update_blockaded_cache(*this);

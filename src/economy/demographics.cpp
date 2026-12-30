@@ -3,6 +3,7 @@
 #include "system_state.hpp"
 #include "prng.hpp"
 #include "province_templates.hpp"
+#include "modifiers.hpp"
 #include "nations.hpp"
 #include "nations_templates.hpp"
 #include "triggers.hpp"
@@ -4317,6 +4318,52 @@ bool transfer_pop_people(sys::state& state, dcon::pop_id source, dcon::province_
 	return impl::add_pop_people(state, destination, culture, religion, pop_type, source_literacy, amount);
 }
 
+static dcon::modifier_id find_deportation_modifier(sys::state& state, std::string_view key) {
+	for(auto m : state.world.in_modifier) {
+		if(state.to_string_view(state.world.modifier_get_name(m.id)) == key)
+			return m.id;
+	}
+	return dcon::modifier_id{};
+}
+
+void refresh_deportation_province_modifiers(sys::state& state) {
+	auto source_mod = find_deportation_modifier(state, "alice_deportation_source");
+	auto dest_mod = find_deportation_modifier(state, "alice_deportation_destination");
+	if(!source_mod && !dest_mod)
+		return;
+
+	size_t province_count = state.world.province_size();
+	std::vector<uint8_t> wanted(province_count, uint8_t(0));
+	for(auto const& campaign : state.deportation_campaigns) {
+		if(!campaign.active || campaign.remaining_people <= 0 || campaign.daily_rate <= 0 || !campaign.culture
+				|| campaign.source_provinces.empty() || campaign.destination_provinces.empty())
+			continue;
+		for(auto p : campaign.source_provinces) {
+			if(dcon::is_valid_index(p) && size_t(p.index()) < province_count)
+				wanted[size_t(p.index())] |= uint8_t(1);
+		}
+		for(auto p : campaign.destination_provinces) {
+			if(dcon::is_valid_index(p) && size_t(p.index()) < province_count)
+				wanted[size_t(p.index())] |= uint8_t(2);
+		}
+	}
+
+	for(auto p : state.world.in_province) {
+		size_t idx = size_t(p.id.index());
+		uint8_t w = idx < wanted.size() ? wanted[idx] : uint8_t(0);
+		bool want_source = source_mod && (w & 1);
+		bool want_dest = dest_mod && (w & 2);
+		if(want_source)
+			sys::add_modifier_to_province(state, p.id, source_mod, sys::date{});
+		else if(source_mod)
+			sys::remove_modifier_from_province(state, p.id, source_mod);
+		if(want_dest)
+			sys::add_modifier_to_province(state, p.id, dest_mod, sys::date{});
+		else if(dest_mod)
+			sys::remove_modifier_from_province(state, p.id, dest_mod);
+	}
+}
+
 void run_deportation_campaigns(sys::state& state) {
 	struct source_group { dcon::pop_id pop; dcon::province_id province; int32_t available; int32_t quota; };
 
@@ -4494,6 +4541,7 @@ void run_deportation_campaigns(sys::state& state) {
 				campaign.active = false;
 		}
 	}
+	refresh_deportation_province_modifiers(state);
 }
 
 void update_deportation_transports(sys::state& state) {
@@ -4629,10 +4677,12 @@ void update_public_safety(sys::state& state) {
 			--c.operation_bonus_days;
 		if(c.operation_cooldown_days > 0)
 			--c.operation_cooldown_days;
+		if(c.admin_invest_cooldown_days > 0)
+			--c.admin_invest_cooldown_days;
 	}
 	state.crime_controls.erase(
 		std::remove_if(state.crime_controls.begin(), state.crime_controls.end(), [](auto const& c) {
-			return c.admin_level == 0 && c.operation_bonus_days == 0 && c.operation_cooldown_days == 0;
+			return c.admin_level == 0 && c.operation_bonus_days == 0 && c.operation_cooldown_days == 0 && c.admin_invest_cooldown_days == 0;
 		}),
 		state.crime_controls.end());
 

@@ -326,7 +326,7 @@ struct pop_transfer_data {
 	int32_t amount;
 };
 
-enum class deportation_config_action : uint8_t { toggle_source = 0, toggle_destination = 1, set_culture = 2, set_daily_rate = 3, set_total = 4, stop_all = 5, set_pop_type = 6, set_religion = 7, set_min_militancy = 8, set_only_nationalist = 9, set_only_rebel = 10 };
+enum class deportation_config_action : uint8_t { toggle_source = 0, toggle_destination = 1, set_culture = 2, set_daily_rate = 3, set_total = 4, stop_all = 5, set_pop_type = 6, set_religion = 7, set_only_nationalist = 9, set_only_rebel = 10, start_campaign = 11 };
 
 enum class movement_control_action : uint8_t {
 	set_policy = 0,

@@ -5322,3 +5322,11 @@ sart_renaissance = {
 ca_slapping_siberia = {
 	icon = 6
 }
+
+### Deportation campaign status icons (managed by C++ while campaign is active)
+alice_deportation_source = {
+	icon = 20
+}
+alice_deportation_destination = {
+	icon = 19
+}

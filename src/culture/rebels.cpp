@@ -34,13 +34,144 @@ dcon::rebel_faction_id get_faction_by_type(sys::state& state, dcon::nation_id n,
 	return dcon::rebel_faction_id{};
 }
 
+namespace {
+
+bool culture_matches_identity(sys::state& state, dcon::culture_id culture, dcon::national_identity_id ident) {
+	if(!culture || !ident)
+		return false;
+	if(state.world.national_identity_get_primary_culture(ident) == culture)
+		return true;
+	auto group = state.world.culture_get_group_from_culture_group_membership(culture);
+	return bool(group) && state.world.culture_group_get_identity_from_cultural_union_of(group) == ident;
+}
+
+bool culture_is_related_to_identity(sys::state& state, dcon::culture_id culture, dcon::national_identity_id ident) {
+	if(culture_matches_identity(state, culture, ident))
+		return true;
+	auto group = state.world.culture_get_group_from_culture_group_membership(culture);
+	if(!group)
+		return false;
+	auto ident_culture = state.world.national_identity_get_primary_culture(ident);
+	if(!ident_culture)
+		return false;
+	return state.world.culture_get_group_from_culture_group_membership(ident_culture) == group;
+}
+
+bool pop_is_primary_culture_of_owner(sys::state& state, dcon::pop_id p) {
+	auto owner = nations::owner_of_pop(state, p);
+	return bool(owner) && state.world.nation_get_primary_culture(owner) == state.world.pop_get_culture(p);
+}
+
+int32_t independence_core_score(sys::state& state, dcon::province_id prov, dcon::culture_id pop_culture, dcon::national_identity_id ident) {
+	if(!prov || !ident || !pop_culture)
+		return -1;
+	auto owner = state.world.province_get_nation_from_province_ownership(prov);
+	if(!owner)
+		return -1;
+	auto holder = state.world.national_identity_get_nation_from_identity_holder(ident);
+	if(holder == owner)
+		return -1;
+	if(!holder && state.world.national_identity_get_is_not_releasable(ident))
+		return -1;
+	if(!culture_is_related_to_identity(state, pop_culture, ident))
+		return -1;
+
+	int32_t score = 0;
+	if(state.world.national_identity_get_primary_culture(ident) == pop_culture)
+		score += holder ? 10000 : 9000;
+	else if(culture_matches_identity(state, pop_culture, ident))
+		score += 8000;
+	else
+		score += 1000;
+
+	if(holder) {
+		score += 1000;
+		if(state.world.nation_get_owned_province_count(holder) > 0)
+			score += 100;
+	} else {
+		score += 100;
+	}
+	if(!state.world.national_identity_get_is_not_releasable(ident))
+		score += 50;
+	auto cap = state.world.national_identity_get_capital(ident);
+	if(cap) {
+		if(cap.id == prov)
+			score += 300;
+		else if(state.world.province_get_state_membership(cap.id) == state.world.province_get_state_membership(prov))
+			score += 200;
+	}
+	return score;
+}
+
+dcon::national_identity_id select_independence_target(sys::state& state, dcon::province_id prov, dcon::culture_id pop_culture) {
+	dcon::national_identity_id best;
+	int32_t best_score = -1;
+	for(auto core : state.world.province_get_core(prov)) {
+		auto ident = core.get_identity().id;
+		int32_t score = independence_core_score(state, prov, pop_culture, ident);
+		if(score < 0)
+			continue;
+		if(score > best_score || (score == best_score && ident.index() < best.index())) {
+			best_score = score;
+			best = ident;
+		}
+	}
+	return best;
+}
+
+bool pop_can_join_independence_for(sys::state& state, dcon::pop_id p, dcon::national_identity_id target) {
+	auto owner = nations::owner_of_pop(state, p);
+	if(!owner || !target)
+		return false;
+	if(state.world.pop_get_poptype(p) == state.culture_definitions.slaves)
+		return false;
+	auto pop_culture = state.world.pop_get_culture(p);
+	if(state.world.nation_get_primary_culture(owner) == pop_culture)
+		return false;
+	auto prov = state.world.pop_get_province_from_pop_location(p);
+	if(!state.world.get_core_by_prov_tag_key(prov, target))
+		return false;
+	if(state.world.national_identity_get_nation_from_identity_holder(target) == owner)
+		return false;
+	return culture_is_related_to_identity(state, pop_culture, target);
+}
+
+bool pop_has_valid_independence_target(sys::state& state, dcon::pop_id p) {
+	auto owner = nations::owner_of_pop(state, p);
+	if(!owner)
+		return false;
+	if(state.world.pop_get_poptype(p) == state.culture_definitions.slaves)
+		return false;
+	auto pop_culture = state.world.pop_get_culture(p);
+	if(state.world.nation_get_primary_culture(owner) == pop_culture)
+		return false;
+	auto prov = state.world.pop_get_province_from_pop_location(p);
+	return bool(select_independence_target(state, prov, pop_culture));
+}
+
+float movement_support_weight(sys::state& state, dcon::pop_id p, dcon::movement_id m) {
+	if(auto i = state.world.movement_get_associated_issue_option(m); i)
+		return pop_demographics::get_demo(state, p, pop_demographics::to_key(state, i));
+	auto ind = state.world.movement_get_associated_independence(m);
+	if(!ind)
+		return 1.0f;
+	auto owner = nations::owner_of_pop(state, p);
+	if(!owner)
+		return 1.0f;
+	auto culture = state.world.pop_get_culture(p);
+	bool accepted = state.world.nation_get_primary_culture(owner) == culture ||
+			state.world.nation_get_accepted_cultures(owner, culture);
+	return accepted ? state.defines.core_movement_accepted_weight : state.defines.core_movement_nonaccepted_weight;
+}
+
+} // namespace
+
 void update_movement_values(sys::state& state) { // simply updates cached values
 
 	state.world.execute_serial_over_movement([&](auto ids) { state.world.movement_set_pop_support(ids, ve::fp_vector()); });
 	state.world.for_each_pop([&](dcon::pop_id p) {
 		if(auto m = state.world.pop_get_movement_from_pop_movement_membership(p); m) {
-			auto i = state.world.movement_get_associated_issue_option(m);
-			state.world.movement_get_pop_support(m) += state.world.pop_get_size(p) * (i ? pop_demographics::get_demo(state, p, pop_demographics::to_key(state, i)) : 1.0f);
+			state.world.movement_get_pop_support(m) += state.world.pop_get_size(p) * movement_support_weight(state, p, m);
 		}
 	});
 
@@ -113,15 +244,13 @@ void update_movement_values(sys::state& state) { // simply updates cached values
 
 void add_pop_to_movement(sys::state& state, dcon::pop_id p, dcon::movement_id m) {
 	remove_pop_from_movement(state, p);
-	auto i = state.world.movement_get_associated_issue_option(m);
-	state.world.movement_get_pop_support(m) += state.world.pop_get_size(p) * (i ? pop_demographics::get_demo(state, p, pop_demographics::to_key(state, i)) : 1.0f);
+	state.world.movement_get_pop_support(m) += state.world.pop_get_size(p) * movement_support_weight(state, p, m);
 	state.world.try_create_pop_movement_membership(p, m);
 }
 void remove_pop_from_movement(sys::state& state, dcon::pop_id p) {
 	auto prior_movement = state.world.pop_get_movement_from_pop_movement_membership(p);
 	if(prior_movement) {
-		auto i = state.world.movement_get_associated_issue_option(prior_movement);
-		state.world.movement_get_pop_support(prior_movement) -= state.world.pop_get_size(p) * (i ? pop_demographics::get_demo(state, p, pop_demographics::to_key(state, i)) : 1.0f);
+		state.world.movement_get_pop_support(prior_movement) -= state.world.pop_get_size(p) * movement_support_weight(state, p, prior_movement);
 		state.world.delete_pop_movement_membership(state.world.pop_get_pop_movement_membership(p));
 	}
 }
@@ -182,8 +311,15 @@ bool movement_is_valid(sys::state& state, dcon::movement_id m) {
 	auto t = state.world.movement_get_associated_independence(m);
 	if(t) {
 		for(auto p : state.world.nation_get_province_ownership(nation_within)) {
-			if(state.world.get_core_by_prov_tag_key(p.get_province(), t))
-				return true;
+			auto prov = p.get_province();
+			if(!state.world.get_core_by_prov_tag_key(prov, t))
+				continue;
+			if(state.world.national_identity_get_nation_from_identity_holder(t) == nation_within)
+				continue;
+			for(auto pl : state.world.province_get_pop_location(prov)) {
+				if(pop_can_join_independence_for(state, pl.get_pop().id, t))
+					return true;
+			}
 		}
 		return false;
 	}
@@ -226,6 +362,13 @@ void update_pop_movement_membership(sys::state& state) {
 				if(support * 100.0f < state.defines.issue_movement_leave_limit) {
 					// If the pop's support of the issue for an issue-based movement drops below define:ISSUE_MOVEMENT_LEAVE_LIMIT
 					// the pop will leave the movement.
+					remove_pop_from_movement(state, p);
+					return;
+				}
+			} else if(auto ind = state.world.movement_get_associated_independence(existing_movement); ind) {
+				// Revalidate membership in independence movements.
+				if(mil < state.defines.nationalist_movement_mil_cap ||
+						!pop_can_join_independence_for(state, p, ind)) {
 					remove_pop_from_movement(state, p);
 					return;
 				}
@@ -286,28 +429,26 @@ void update_pop_movement_membership(sys::state& state) {
 					state.world.try_create_movement_within(new_movement, owner);
 					add_pop_to_movement(state, p, new_movement);
 				}
-			} else if(!state.world.pop_get_is_primary_or_accepted_culture(p) && mil >= state.defines.nationalist_movement_mil_cap) {
+			} else if(!pop_is_primary_culture_of_owner(state, p) && mil >= state.defines.nationalist_movement_mil_cap) {
 				/*
 				- If there are no valid issues, the pop has a militancy of at least define:NATIONALIST_MOVEMENT_MIL_CAP, does not
-				have the primary culture of the nation it is in, and does have the primary culture of some core in its province,
-				then it has a chance (20% ?) of joining an independence movement for such a core.
+				have the primary culture of the nation it is in, and does have a valid core target in its province,
+				then it has a chance (20% ?) of joining an independence movement for the best matching core.
 				*/
 				if(rng::reduce(uint32_t(rng::get_random(state, p.value)), 10) != 0) {
 					return; // exit out of considering this pop
 				}
 				auto pop_culture = state.world.pop_get_culture(p);
-				for(auto c : state.world.province_get_core(pop_location)) {
-					if(c.get_identity().get_primary_culture() == pop_culture) {
-						auto existing_mov = get_movement_by_independence(state, owner, c.get_identity());
-						if(existing_mov) {
-							state.world.try_create_pop_movement_membership(p, existing_mov);
-						} else {
-							auto new_mov = fatten(state.world, state.world.create_movement());
-							new_mov.set_associated_independence(c.get_identity());
-							state.world.try_create_movement_within(new_mov, owner);
-							state.world.try_create_pop_movement_membership(p, new_mov);
-						}
-						break;
+				auto target = select_independence_target(state, pop_location, pop_culture);
+				if(target) {
+					auto existing_mov = get_movement_by_independence(state, owner, target);
+					if(existing_mov) {
+						state.world.try_create_pop_movement_membership(p, existing_mov);
+					} else {
+						auto new_mov = fatten(state.world, state.world.create_movement());
+						new_mov.set_associated_independence(target);
+						state.world.try_create_movement_within(new_mov, owner);
+						state.world.try_create_pop_movement_membership(p, new_mov);
 					}
 				}
 			}
@@ -385,18 +526,10 @@ bool pop_is_compatible_with_rebel_faction(sys::state& state, dcon::pop_id p, dco
 	auto fac = fatten(state.world, t);
 	auto pop = fatten(state.world, p);
 	if(type.get_independence() != 0 || type.get_defection() != 0) {
-		if(type.get_independence() == uint8_t(culture::rebel_independence::pan_nationalist) ||
-				type.get_defection() == uint8_t(culture::rebel_defection::pan_nationalist)) {
-			if(pop.get_is_primary_or_accepted_culture())
-				return true;
-		} else {
-			if(pop.get_is_primary_or_accepted_culture())
-				return false;
-		}
-		for(auto core : pop.get_province_from_pop_location().get_core()) {
-			if(core.get_identity().get_primary_culture() == pop.get_culture())
-				return true;
-		}
+		if(pop_is_primary_culture_of_owner(state, p))
+			return false;
+		if(!pop_has_valid_independence_target(state, p))
+			return false;
 	}
 	if(fac.get_primary_culture() && fac.get_primary_culture() != pop.get_culture())
 		return false;
@@ -415,19 +548,10 @@ bool pop_is_compatible_with_rebel_type(sys::state& state, dcon::pop_id p, dcon::
 	auto pop = fatten(state.world, p);
 
 	if(fac.get_independence() != 0 || fac.get_defection() != 0) {
-		if(fac.get_independence() == uint8_t(culture::rebel_independence::pan_nationalist) ||
-				fac.get_defection() == uint8_t(culture::rebel_defection::pan_nationalist)) {
-			if(pop.get_is_primary_or_accepted_culture())
-				return true;
-		} else {
-			if(pop.get_is_primary_or_accepted_culture())
-				return false;
-		}
-		for(auto core : pop.get_province_from_pop_location().get_core()) {
-			if(core.get_identity().get_primary_culture() == pop.get_culture())
-				return true;
-		}
-		return false;
+		if(pop_is_primary_culture_of_owner(state, p))
+			return false;
+		if(!pop_has_valid_independence_target(state, p))
+			return false;
 	}
 	//Discriminated pops focus on independence rather than political issues
 	else {
@@ -489,14 +613,8 @@ void update_pop_rebel_membership(sys::state& state) {
 					}
 
 					dcon::rebel_faction_id temp = state.world.create_rebel_faction();
-					dcon::national_identity_id ind_tag = [&]() {
-						auto prov = state.world.pop_get_province_from_pop_location(p);
-						for(auto core : state.world.province_get_core(prov)) {
-							if(!core.get_identity().get_is_not_releasable() && core.get_identity().get_primary_culture() == state.world.pop_get_culture(p))
-								return core.get_identity().id;
-						}
-						return dcon::national_identity_id{};
-					}();
+					dcon::national_identity_id ind_tag = select_independence_target(state,
+							state.world.pop_get_province_from_pop_location(p), state.world.pop_get_culture(p));
 
 					dcon::rebel_type_id max_type;
 
@@ -514,7 +632,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_defection::culture_group:
@@ -523,7 +641,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_defection::religion:
@@ -531,7 +649,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_defection::pan_nationalist: {
@@ -546,7 +664,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							default:
@@ -559,7 +677,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_independence::culture_group:
@@ -568,7 +686,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_independence::religion:
@@ -576,7 +694,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_independence::pan_nationalist: {
@@ -584,7 +702,7 @@ void update_pop_rebel_membership(sys::state& state) {
 								auto u = state.world.culture_group_get_identity_from_cultural_union_of(cg);
 								if(!u)
 									return; // skip -- no pan nationalist possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								state.world.rebel_faction_set_defection_target(temp, u);
 								break;
@@ -593,14 +711,14 @@ void update_pop_rebel_membership(sys::state& state) {
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							case culture::rebel_independence::colonial:
 								state.world.rebel_faction_set_defection_target(temp, ind_tag);
 								if(!ind_tag)
 									return; // skip -- no defection possible
-								if(state.world.pop_get_is_primary_or_accepted_culture(p))
+								if(pop_is_primary_culture_of_owner(state, p))
 									return; // skip -- can't defect
 								break;
 							default:

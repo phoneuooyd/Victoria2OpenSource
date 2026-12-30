@@ -1598,13 +1598,32 @@ void cleanup_nation(sys::state& state, dcon::nation_id n) {
 		nations::release_vassal(state, (*ss_range.begin()));
 	}
 	{
+		// Detach owned units from battles before cleanup -- cleanup_army/cleanup_navy
+		// assert that the unit has no battle participation. If a battle is left with
+		// no participants, end it as indecisive (just deletes the battle).
 		auto own_armies = state.world.nation_get_army_ownership(n);
 		while(own_armies.begin() != own_armies.end()) {
-			military::cleanup_army(state, (*own_armies.begin()).get_army());
+			auto a = (*own_armies.begin()).get_army();
+			auto b = state.world.army_get_battle_from_army_battle_participation(a);
+			if(b) {
+				military::detach_from_battle(state, a, b);
+				auto par = state.world.land_battle_get_army_battle_participation(b);
+				if(par.begin() == par.end())
+					military::end_battle(state, b, military::battle_result::indecisive);
+			}
+			military::cleanup_army(state, a);
 		}
 		auto own_navies = state.world.nation_get_navy_ownership(n);
 		while(own_navies.begin() != own_navies.end()) {
-			military::cleanup_navy(state, (*own_navies.begin()).get_navy());
+			auto v = (*own_navies.begin()).get_navy();
+			auto b = state.world.navy_get_battle_from_navy_battle_participation(v);
+			if(b) {
+				military::detach_from_battle(state, v, b);
+				auto par = state.world.naval_battle_get_navy_battle_participation(b);
+				if(par.begin() == par.end())
+					military::end_battle(state, b, military::battle_result::indecisive);
+			}
+			military::cleanup_navy(state, v);
 		}
 	}
 

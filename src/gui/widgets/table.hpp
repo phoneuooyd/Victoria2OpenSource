@@ -6,6 +6,7 @@
 #include <functional>
 #include "gui_common_elements.hpp"
 #include "gui_element_types.hpp"
+#include "economy_ui_info.hpp"
 
 namespace table {
 
@@ -57,6 +58,24 @@ struct column {
 		const item_type& a,
 		std::string fallback
 	)> update_tooltip = tooltip_fallback<item_type>;
+	std::function<void(
+		sys::state& state,
+		ui::element_base* container,
+		text::columnar_layout& contents,
+		const item_type& a,
+		std::string fallback
+	)> update_cell_tooltip = nullptr;
+	std::function<void(
+		sys::state& state,
+		text::columnar_layout& contents,
+		std::string const& header_key
+	)> update_header_tooltip = nullptr;
+	std::function<ogl::color3f(sys::state& state, ui::element_base* container, const item_type& a)> text_color = nullptr;
+	std::function<float(sys::state& state, ui::element_base* container, const item_type& a)> bar_ratio = nullptr;
+	std::function<ogl::color3f(sys::state& state, ui::element_base* container, const item_type& a)> bar_color = nullptr;
+	bool bar_overcap_marker = false;
+	text::alignment align = text::alignment::center;
+	int16_t width_override = 0;
 	std::string cell_definition_string="thin_cell_number";
 	std::string header_definition_string="thin_cell_number";
 	bool has_tooltip = false;
@@ -122,15 +141,40 @@ struct sort_signal {
 	uint8_t column;
 };
 
+struct table_header_tooltip_signal {
+	text::columnar_layout* tooltip_layout;
+	uint8_t column;
+};
+
+struct table_query_sort_state_signal {
+	uint8_t column;
+	sort_order order = sort_order::undefined;
+	bool is_primary = false;
+};
+
 template<typename item_type>
 class sort_button : public ui::button_element_base {
 public:
 	uint8_t column;
 	std::string name;
+	text::alignment align = text::alignment::center;
+	bool styled = false;
 
-	sort_button(uint8_t in_column, std::string in_name) {
-		column = in_column;
-		name = in_name;
+	sort_button(uint8_t in_column, std::string in_name, text::alignment in_align = text::alignment::center, bool in_styled = false)
+		: column(in_column), name(std::move(in_name)), align(in_align), styled(in_styled) { }
+
+	void set_aligned_text(sys::state& state, std::string const& new_text) {
+		if(new_text != cached_text) {
+			cached_text = new_text;
+			internal_layout.contents.clear();
+			internal_layout.number_of_lines = 0;
+			int16_t pad = (align == text::alignment::center) ? 0 : 4;
+			int16_t avail = std::max<int16_t>(1, static_cast<int16_t>(base_data.size.x - pad * 2));
+			text::single_line_layout sl{ internal_layout, text::layout_parameters{ pad, 0, avail, static_cast<int16_t>(base_data.size.y),
+						base_data.data.button.font_handle, 0, align, black_text ? text::text_color::black : text::text_color::white, true, true },
+				state.world.locale_get_native_rtl(state.font_collection.get_current_locale()) ? text::layout_base::rtl_status::rtl : text::layout_base::rtl_status::ltr };
+			sl.add_text(state, cached_text);
+		}
 	}
 
 	void button_action(sys::state& state) noexcept override {
@@ -140,14 +184,54 @@ public:
 	}
 
 	ui::tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return ui::tooltip_behavior::tooltip;
+		return ui::tooltip_behavior::variable_tooltip;
 	}
 
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		auto box = text::open_layout_box(contents, 0);
-		text::localised_format_box(state, contents, box, std::string_view(name));
-		text::close_layout_box(contents, box);
+		table_header_tooltip_signal sig{};
+		sig.column = column;
+		sig.tooltip_layout = &contents;
+		send<table_header_tooltip_signal>(state, parent, sig);
 	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		auto rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+		table_query_sort_state_signal sort_q{};
+		sort_q.column = column;
+		sort_q = send_and_retrieve<table_query_sort_state_signal>(state, parent, sort_q);
+
+		if(styled) {
+			bool hovered = (this == state.ui_state.under_mouse);
+			auto bg = hovered ? econ_info::palette::parchment_hover : econ_info::palette::header_band;
+			econ_info::draw_rect(state, float(x), float(y), float(base_data.size.x), float(base_data.size.y), bg, base_data.get_rotation(), rtl);
+			econ_info::draw_rect(state, float(x), float(y + base_data.size.y - 1), float(base_data.size.x), 1.f,
+				sort_q.is_primary ? econ_info::palette::frame_bronze : econ_info::palette::divider_subtle, base_data.get_rotation(), rtl);
+		}
+
+		ui::button_element_base::render(state, x, y);
+
+		if(sort_q.order != sort_order::undefined) {
+			float cx = float(x + base_data.size.x - 6);
+			if(align == text::alignment::left) {
+				cx = float(x + base_data.size.x - 8);
+			} else if(align == text::alignment::right) {
+				cx = float(x + 6);
+			}
+			float cy = float(y) + float(base_data.size.y) * 0.5f;
+			econ_info::draw_sort_arrow(state, cx, cy, sort_q.order == sort_order::ascending,
+				sort_q.is_primary ? econ_info::palette::frame_dark : econ_info::palette::frame_bronze,
+				base_data.get_rotation(), rtl);
+		}
+	}
+};
+
+struct table_cell_visual {
+	bool has_custom_color = false;
+	ogl::color3f custom_color{ 0.f, 0.f, 0.f };
+	bool has_bar = false;
+	float bar_ratio = 0.f;
+	ogl::color3f bar_color{ 0.f, 0.f, 0.f };
+	bool bar_overcap = false;
 };
 
 template<typename item_type>
@@ -155,7 +239,8 @@ struct table_signal {
 	uint8_t column;
 	uint8_t row;
 	std::string text_to_set;
-	bool is_hovered;
+	bool is_hovered = false;
+	table_cell_visual* visual = nullptr;
 };
 
 struct table_signal_cell_hover {
@@ -188,19 +273,73 @@ class entry : public ui::button_element_base {
 public:
 	uint8_t column;
 	uint8_t row;
-	bool is_hovered;
+	bool is_hovered = false;
+	text::alignment align = text::alignment::center;
+	bool has_custom_color = false;
+	ogl::color3f custom_color{ 0.f, 0.f, 0.f };
+	bool has_bar = false;
+	float bar_ratio = 0.f;
+	ogl::color3f bar_color{ 0.f, 0.f, 0.f };
+	bool bar_overcap = false;
 
-	entry(uint8_t in_row, uint8_t in_column) {
-		row = in_row;
-		column = in_column;
+	entry(uint8_t in_row, uint8_t in_column, text::alignment in_align = text::alignment::center)
+		: column(in_column), row(in_row), align(in_align) { }
+
+	void set_aligned_text(sys::state& state, std::string const& new_text) {
+		if(new_text != cached_text) {
+			cached_text = new_text;
+			internal_layout.contents.clear();
+			internal_layout.number_of_lines = 0;
+			int16_t pad = (align == text::alignment::center) ? 0 : 4;
+			int16_t avail = std::max<int16_t>(1, static_cast<int16_t>(base_data.size.x - pad * 2));
+			text::single_line_layout sl{ internal_layout, text::layout_parameters{ pad, 0, avail, static_cast<int16_t>(base_data.size.y),
+						base_data.data.button.font_handle, 0, align, black_text ? text::text_color::black : text::text_color::white, true, true },
+				state.world.locale_get_native_rtl(state.font_collection.get_current_locale()) ? text::layout_base::rtl_status::rtl : text::layout_base::rtl_status::ltr };
+			sl.add_text(state, cached_text);
+		}
 	}
 
 	void on_update(sys::state& state) noexcept override {
+		table_cell_visual vis{};
 		table_signal<item_type> signal{ };
 		signal.column = column;
 		signal.row = row;
+		signal.visual = &vis;
 		auto response = send_and_retrieve<table_signal<item_type>>(state, parent, signal);
-		set_button_text(state, response.text_to_set);
+		set_aligned_text(state, response.text_to_set);
+		has_custom_color = vis.has_custom_color;
+		custom_color = vis.custom_color;
+		has_bar = vis.has_bar;
+		bar_ratio = vis.bar_ratio;
+		bar_color = vis.bar_color;
+		bar_overcap = vis.bar_overcap;
+	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		auto rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+		if(has_bar && base_data.size.x > 8) {
+			float bar_h = 2.f;
+			float bar_y = float(y + base_data.size.y) - bar_h - 1.f;
+			econ_info::draw_horizontal_bar(state, float(x + 4), bar_y, float(base_data.size.x - 8), bar_h,
+				bar_ratio, bar_color, bar_overcap, base_data.get_rotation(), rtl);
+		}
+
+		if(!has_custom_color) {
+			ui::button_element_base::render(state, x, y);
+			return;
+		}
+
+		ui::image_element_base::render(state, x, y);
+		if(internal_layout.contents.empty())
+			return;
+		auto linesz = state.font_collection.line_height(state, base_data.data.button.font_handle);
+		if(linesz == 0.f)
+			return;
+		auto ycentered = (base_data.size.y - linesz) / 2 - (has_bar ? 1.f : 0.f);
+		auto cmod = ui::get_color_modification(this == state.ui_state.under_mouse, disabled, interactable);
+		for(auto& t : internal_layout.contents) {
+			ui::render_text_chunk(state, t, float(x) + t.x, float(y) + ycentered, base_data.data.button.font_handle, custom_color, cmod);
+		}
 	}
 
 	virtual ui::message_result on_mouse_move(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept override {
@@ -239,7 +378,7 @@ public:
 		signal.column = column;
 		signal = send_and_retrieve<table_has_tooltip_signal>(state, parent, signal);
 		if(signal.has_tooltip) {
-			return ui::tooltip_behavior::tooltip;
+			return ui::tooltip_behavior::variable_tooltip;
 		} else {
 			return ui::tooltip_behavior::no_tooltip;
 		}
@@ -350,9 +489,13 @@ public:
 	uint8_t hovered_row = 0;
 	bool column_is_hovered = false;
 
+	bool use_modern_styling = false;
+	std::vector<uint8_t> group_separators{};
+	std::function<bool(sys::state& state, ui::element_base* container, const item_type& a)> is_row_selected = nullptr;
 	std::function<void(sys::state& state, ui::element_base* container, const item_type& a)> row_callback;
 
-	display(std::string body_definition, std::vector<column<item_type>> columns) {
+	display(std::string body_definition, std::vector<column<item_type>> columns, bool modern_styling = false, std::vector<uint8_t> separators = {})
+		: use_modern_styling(modern_styling), group_separators(std::move(separators)) {
 		content.columns = columns;
 		body_def = body_definition;
 		row_callback = [](sys::state& state, ui::element_base* container, const item_type& a) {
@@ -380,8 +523,11 @@ public:
 					auto ptr = ui::make_element_by_type<entry<item_type>>(
 						state,
 						column.cell_definition_string,
-						row, column_index
+						row, column_index, column.align
 					);
+					if(column.width_override > 0) {
+						ptr->base_data.size.x = column.width_override;
+					}
 					ptr->base_data.position.x += offset_x;
 					ptr->base_data.position.y += offset_y;
 					table_body->cells.push_back(static_cast<entry<item_type>*>(ptr.get()));
@@ -412,10 +558,15 @@ public:
 				state,
 				def,
 				column_index,
-				column.header
+				column.header,
+				column.align,
+				use_modern_styling
 			);
+			if(column.width_override > 0) {
+				ptr->base_data.size.x = column.width_override;
+			}
 			ptr->base_data.position.x += offset_x;
-			ptr->set_button_text(state, text::produce_simple_string(state, column.header));
+			ptr->set_aligned_text(state, text::produce_simple_string(state, column.header));
 
 			widths.push_back(ptr->base_data.size.x);
 			offset_x += ptr->base_data.size.x;
@@ -427,11 +578,25 @@ public:
 		if(payload.holds_type<table_signal<item_type>>()) {
 			table_signal<item_type> signal = any_cast<table_signal<item_type>>(payload);
 			auto index = signal.column;
-			if((uint16_t)signal.row + (uint16_t)(table_body->scroll_pos) < (uint16_t)content.data.size()) {
-				auto raw_data = content.data[signal.row + table_body->scroll_pos];
-				signal.text_to_set = content.columns[index].view(state, this, raw_data);
+			size_t data_idx = size_t(signal.row) + size_t(table_body->scroll_pos);
+			if(data_idx < content.data.size()) {
+				auto raw_data = content.data[data_idx];
+				auto& col = content.columns[index];
+				signal.text_to_set = col.view(state, this, raw_data);
+				if(signal.visual) {
+					if(col.text_color) {
+						signal.visual->has_custom_color = true;
+						signal.visual->custom_color = col.text_color(state, this, raw_data);
+					}
+					if(col.bar_ratio) {
+						signal.visual->has_bar = true;
+						signal.visual->bar_ratio = col.bar_ratio(state, this, raw_data);
+						signal.visual->bar_color = col.bar_color ? col.bar_color(state, this, raw_data) : econ_info::palette::positive_bar;
+						signal.visual->bar_overcap = col.bar_overcap_marker;
+					}
+				}
 			} else {
-				signal.text_to_set = "???";
+				signal.text_to_set = "";
 			}
 
 			if(column_is_hovered) {
@@ -447,6 +612,29 @@ public:
 			content.toggle_sort_column_by_index(signal.column);
 			on_update(state);
 			return ui::message_result::consumed;
+		} else if(payload.holds_type<table_query_sort_state_signal>()) {
+			table_query_sort_state_signal signal = any_cast<table_query_sort_state_signal>(payload);
+			for(size_t i = 0; i < content.sort_priority.size(); ++i) {
+				if(content.sort_priority[i].sorted_index == signal.column) {
+					signal.order = content.sort_priority[i].order;
+					signal.is_primary = (i + 1 == content.sort_priority.size());
+				}
+			}
+			payload.emplace<table_query_sort_state_signal>(signal);
+			return ui::message_result::consumed;
+		} else if(payload.holds_type<table_header_tooltip_signal>()) {
+			table_header_tooltip_signal signal = any_cast<table_header_tooltip_signal>(payload);
+			if(signal.column < content.columns.size() && signal.tooltip_layout) {
+				auto& col = content.columns[signal.column];
+				if(col.update_header_tooltip) {
+					col.update_header_tooltip(state, *(signal.tooltip_layout), col.header);
+				} else {
+					auto box = text::open_layout_box(*(signal.tooltip_layout), 0);
+					text::localised_format_box(state, *(signal.tooltip_layout), box, std::string_view(col.header));
+					text::close_layout_box(*(signal.tooltip_layout), box);
+				}
+			}
+			return ui::message_result::consumed;
 		} else if(payload.holds_type<table_signal_cell_hover>()) {
 			table_signal_cell_hover signal = any_cast<table_signal_cell_hover>(payload);
 			hovered_column = signal.column;
@@ -454,23 +642,27 @@ public:
 			return ui::message_result::consumed;
 		} else if(payload.holds_type<table_signal_cell_click>()) {
 			table_signal_cell_click signal = any_cast<table_signal_cell_click>(payload);
-			if((uint16_t)signal.row + (uint16_t)(table_body->scroll_pos) < (uint16_t)content.data.size()) {
-				row_callback(state, this, content.data[signal.row + table_body->scroll_pos]);
+			size_t data_idx = size_t(signal.row) + size_t(table_body->scroll_pos);
+			if(data_idx < content.data.size()) {
+				row_callback(state, this, content.data[data_idx]);
 			}
 			return ui::message_result::consumed;
 		} else if(payload.holds_type<table_has_tooltip_signal>()) {
 			table_has_tooltip_signal signal = any_cast<table_has_tooltip_signal>(payload);
-			signal.has_tooltip = content.columns[signal.column].has_tooltip;
+			signal.has_tooltip = (signal.column < content.columns.size()) && content.columns[signal.column].has_tooltip;
 			payload.emplace<table_has_tooltip_signal>(signal);
 			return ui::message_result::consumed;
 		} else if(payload.holds_type<table_tooltip_callback_signal>()) {
 			table_tooltip_callback_signal signal = any_cast<table_tooltip_callback_signal>(payload);
-			content.columns[signal.column].update_tooltip(
-				state,
-				*(signal.tooltip_layout),
-				content.data[signal.row],
-				content.columns[signal.column].header
-			);
+			size_t data_idx = size_t(signal.row) + size_t(table_body->scroll_pos);
+			if(signal.column < content.columns.size() && data_idx < content.data.size() && signal.tooltip_layout) {
+				auto& col = content.columns[signal.column];
+				if(col.update_cell_tooltip) {
+					col.update_cell_tooltip(state, this, *(signal.tooltip_layout), content.data[data_idx], col.header);
+				} else {
+					col.update_tooltip(state, *(signal.tooltip_layout), content.data[data_idx], col.header);
+				}
+			}
 			return ui::message_result::consumed;
 		}
 		return ui::container_base::get(state, payload);
@@ -485,7 +677,7 @@ public:
 	}
 
 	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		//smooth scolling
+		//smooth scrolling
 		constexpr float dt = 0.99f;
 
 		float impulse = table_body->scroll_impulse;
@@ -504,42 +696,78 @@ public:
 			table_body->update(state);
 		}
 
-
-		float tinted_column_x = (float)x;
-		for(uint8_t i = 0; i < hovered_column; i++) {
-			float width = (float)(widths[i]);
-			tinted_column_x += width;
-		}
-		float tinted_column_width = (float)(widths[hovered_column]);
-
-		float tinted_column_y = (float)y;
-		float tinted_column_height = (float)(base_data.size.y);
-
 		auto rtl = state.world.locale_get_native_rtl(
 			state.font_collection.get_current_locale()
 		);
 
-		ogl::render_tinted_rect(state,
-			tinted_column_x, tinted_column_y,
-			tinted_column_width, tinted_column_height,
-			0.9f, 0.8f, 0.8f,
-			base_data.get_rotation(), false,
-			rtl
-		);
+		float total_width = 0.f;
+		for(auto w : widths)
+			total_width += float(w);
+		if(total_width <= 0.f)
+			total_width = float(base_data.size.x);
 
-		float hovered_row_x = float(x);
-		float hovered_row_width = float(base_data.size.x);
+		if(use_modern_styling && table_body && row_height > 0 && !content.columns.empty()) {
+			size_t rows_visible = table_body->cells.size() / content.columns.size();
+			float body_y = float(y) + float(table_body->base_data.position.y);
 
-		float hovered_row_height = float(row_height);
-		float hovered_row_y = float(y) + float(table_body->base_data.position.y) + row_height * hovered_row;
+			// Alternating row backgrounds + selected row highlight
+			for(size_t r = 0; r < rows_visible; ++r) {
+				float ry = body_y + float(r) * float(row_height);
+				size_t data_idx = r + size_t(table_body->scroll_pos);
+				bool selected = (is_row_selected && data_idx < content.data.size() && is_row_selected(state, this, content.data[data_idx]));
+				if(selected) {
+					econ_info::draw_rect(state, float(x), ry, total_width, float(row_height), econ_info::palette::parchment_selected, base_data.get_rotation(), rtl);
+				} else if(r == hovered_row) {
+					econ_info::draw_rect(state, float(x), ry, total_width, float(row_height), econ_info::palette::parchment_hover, base_data.get_rotation(), rtl);
+				} else if((r % 2) == 1) {
+					econ_info::draw_rect(state, float(x), ry, total_width, float(row_height), econ_info::palette::parchment_alt, base_data.get_rotation(), rtl);
+				} else {
+					econ_info::draw_rect(state, float(x), ry, total_width, float(row_height), econ_info::palette::parchment_bg, base_data.get_rotation(), rtl);
+				}
+			}
 
-		ogl::render_tinted_rect(state,
-			hovered_row_x, hovered_row_y,
-			hovered_row_width, hovered_row_height,
-			0.9f, 0.8f, 0.8f,
-			base_data.get_rotation(), false,
-			rtl
-		);
+			// Subtle vertical column-group separators
+			float sep_x = float(x);
+			for(uint8_t i = 0; i < widths.size(); ++i) {
+				sep_x += float(widths[i]);
+				for(auto sep_col : group_separators) {
+					if(sep_col == i) {
+						econ_info::draw_rect(state, sep_x - 1.f, float(y), 1.f,
+							float(table_body->base_data.position.y) + float(rows_visible) * float(row_height),
+							econ_info::palette::divider_subtle, base_data.get_rotation(), rtl);
+					}
+				}
+			}
+		} else if(hovered_column < widths.size()) {
+			float tinted_column_x = (float)x;
+			for(uint8_t i = 0; i < hovered_column; i++) {
+				tinted_column_x += (float)(widths[i]);
+			}
+			float tinted_column_width = (float)(widths[hovered_column]);
+			float tinted_column_y = (float)y;
+			float tinted_column_height = (float)(base_data.size.y);
+
+			ogl::render_tinted_rect(state,
+				tinted_column_x, tinted_column_y,
+				tinted_column_width, tinted_column_height,
+				0.9f, 0.8f, 0.8f,
+				base_data.get_rotation(), false,
+				rtl
+			);
+
+			float hovered_row_x = float(x);
+			float hovered_row_width = float(base_data.size.x);
+			float hovered_row_height = float(row_height);
+			float hovered_row_y = float(y) + float(table_body->base_data.position.y) + row_height * hovered_row;
+
+			ogl::render_tinted_rect(state,
+				hovered_row_x, hovered_row_y,
+				hovered_row_width, hovered_row_height,
+				0.9f, 0.8f, 0.8f,
+				base_data.get_rotation(), false,
+				rtl
+			);
+		}
 
 		ui::window_element_base::render(state, x, y);
 	}

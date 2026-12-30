@@ -304,6 +304,7 @@ void remove_small_pops(sys::state& state);
 // and destination ownership checks belong to the synchronized command caller.
 bool transfer_pop_people(sys::state& state, dcon::pop_id source, dcon::province_id destination, int32_t amount);
 void run_deportation_campaigns(sys::state& state);
+void refresh_deportation_province_modifiers(sys::state& state);
 void update_deportation_transports(sys::state& state);
 void update_deportation_effects(sys::state& state);
 void update_deportation_support_penalties(sys::state& state);

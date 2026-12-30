@@ -2031,6 +2031,8 @@ public:
 		if(!state.world.nation_get_is_player_controlled(target)) {
 			text::add_line_with_condition(state, contents, "free_trade_explain_9", state.world.nation_get_ai_rival(target) != asker);
 			text::add_line_with_condition(state, contents, "free_trade_explain_10", state.world.nation_get_ai_rival(asker) != target);
+			auto free_trade_dip_rel = state.world.get_diplomatic_relation_by_diplomatic_pair(target, asker);
+			text::add_line_with_condition(state, contents, "free_trade_explain_12", free_trade_dip_rel && state.world.diplomatic_relation_get_value(free_trade_dip_rel) >= 75.f);
 			text::add_line_with_condition(state, contents, "free_trade_explain_11", ai::ai_will_accept_free_trade(state, target, asker));
 		}
 	}

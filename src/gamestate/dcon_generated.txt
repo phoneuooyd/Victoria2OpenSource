@@ -3067,6 +3067,35 @@ relationship{
 		index{province}
 		index{identity}
 	}
+
+	property{
+		name{ decay_months }
+		type{ uint16_t }
+		tag{ save }
+	}
+}
+
+relationship{
+	name{ core_majority_monitor }
+	storage_type{ compactable }
+	size{ 4000 }
+	tag{ save }
+
+	link{
+		object{state_instance}
+		name{state}
+		type{unique}
+	}
+	property{
+		name{ dominant_culture }
+		type{ culture_id }
+		tag{ save }
+	}
+	property{
+		name{ months }
+		type{ uint16_t }
+		tag{ save }
+	}
 }
 
 relationship{

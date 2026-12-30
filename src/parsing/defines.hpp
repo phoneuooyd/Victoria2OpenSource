@@ -701,6 +701,14 @@
 	LUA_DEFINES_LIST_ELEMENT(alice_persistent_server_pause, 20.0)                                                          \
 	LUA_DEFINES_LIST_ELEMENT(alice_expose_webui, 0.0)                                                          \
 	LUA_DEFINES_LIST_ELEMENT(alice_free_trade_agreement_years, 5.0)                                            \
+	LUA_DEFINES_LIST_ELEMENT(core_majority_threshold, 0.75)                                                    \
+	LUA_DEFINES_LIST_ELEMENT(core_natural_months, 240.0)                                                       \
+	LUA_DEFINES_LIST_ELEMENT(core_second_tag_chance, 0.5)                                                      \
+	LUA_DEFINES_LIST_ELEMENT(core_integration_core_cost_multiplier, 0.05)                                      \
+	LUA_DEFINES_LIST_ELEMENT(core_decay_threshold, 0.10)                                                       \
+	LUA_DEFINES_LIST_ELEMENT(core_decay_months, 600.0)                                                         \
+	LUA_DEFINES_LIST_ELEMENT(core_movement_accepted_weight, 0.5)                                               \
+	LUA_DEFINES_LIST_ELEMENT(core_movement_nonaccepted_weight, 1.5)                                            \
 
 
 

@@ -4127,6 +4127,16 @@ bool can_configure_deportation_campaign(sys::state& state, dcon::nation_id sourc
 		return false;
 	if(action == deportation_config_action::stop_all)
 		return true;
+	if(action == deportation_config_action::start_campaign) {
+		if(!dcon::is_valid_index(source_state) || uint32_t(source_state.index()) >= state.world.state_definition_size())
+			return false;
+		auto campaign = find_deportation_campaign(state, source, source_state);
+		if(!campaign || campaign->active || !campaign->culture || campaign->daily_rate <= 0 || campaign->total_people <= 0
+				|| campaign->remaining_people <= 0 || campaign->source_provinces.empty() || campaign->destination_provinces.empty())
+			return false;
+		auto e = demographics::estimate_deportation_campaign(state, *campaign);
+		return e.has_sources && e.has_destinations && e.has_culture && e.has_valid_pops;
+	}
 	if(!dcon::is_valid_index(source_state) || uint32_t(source_state.index()) >= state.world.state_definition_size())
 		return false;
 	auto campaign = find_deportation_campaign(state, source, source_state);
@@ -4143,11 +4153,9 @@ bool can_configure_deportation_campaign(sys::state& state, dcon::nation_id sourc
 	}
 	if(!campaign && (action == deportation_config_action::set_daily_rate || action == deportation_config_action::set_total
 			|| action == deportation_config_action::set_culture || action == deportation_config_action::set_pop_type
-			|| action == deportation_config_action::set_religion || action == deportation_config_action::set_min_militancy
+			|| action == deportation_config_action::set_religion
 			|| action == deportation_config_action::set_only_nationalist || action == deportation_config_action::set_only_rebel))
 		return false;
-	if(action == deportation_config_action::set_min_militancy)
-		return value >= 0 && value <= 9;
 	if(action == deportation_config_action::set_only_nationalist || action == deportation_config_action::set_only_rebel)
 		return value == 0 || value == 1;
 	if(action == deportation_config_action::set_daily_rate || action == deportation_config_action::set_total)
@@ -4211,6 +4219,15 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 	if(action == deportation_config_action::stop_all) {
 		state.deportation_campaigns.erase(std::remove_if(state.deportation_campaigns.begin(), state.deportation_campaigns.end(), [&](auto const& c) { return c.owner == source; }), state.deportation_campaigns.end());
 		state.deportation_received_by_province.clear();
+		demographics::refresh_deportation_province_modifiers(state);
+		return;
+	}
+	if(action == deportation_config_action::start_campaign) {
+		if(auto campaign = find_deportation_campaign(state, source, source_state)) {
+			campaign->active = true;
+			campaign->stalled_no_funds = false;
+		}
+		demographics::refresh_deportation_province_modifiers(state);
 		return;
 	}
 	auto campaign = find_deportation_campaign(state, source, source_state);
@@ -4278,8 +4295,6 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 		campaign->pop_type = value < 0 ? dcon::pop_type_id{} : dcon::pop_type_id(dcon::pop_type_id::value_base_t(value));
 	} else if(action == deportation_config_action::set_religion) {
 		campaign->religion = value < 0 ? dcon::religion_id{} : dcon::religion_id(dcon::religion_id::value_base_t(value));
-	} else if(action == deportation_config_action::set_min_militancy) {
-		campaign->min_militancy = uint8_t(std::clamp(value, 0, 9));
 	} else if(action == deportation_config_action::set_only_nationalist) {
 		campaign->only_nationalist_members = value != 0;
 	} else if(action == deportation_config_action::set_only_rebel) {
@@ -4293,7 +4308,7 @@ void execute_configure_deportation_campaign(sys::state& state, dcon::nation_id s
 		auto max_daily = value > 0 ? std::max(1, value / 10) : 0;
 		campaign->daily_rate = std::min(campaign->daily_rate, max_daily);
 	}
-	campaign->active = !campaign->source_provinces.empty() && campaign->remaining_people > 0 && campaign->daily_rate > 0;
+	demographics::refresh_deportation_province_modifiers(state);
 }
 
 void configure_movement_control(sys::state& state, dcon::nation_id source, dcon::province_id province, movement_control_action action, int32_t value) {
@@ -4389,6 +4404,8 @@ bool can_perform_public_safety_action(sys::state& state, dcon::nation_id source,
 	if(action == public_safety_action::invest_admin) {
 		auto const* entry = demographics::find_crime_control(state, province);
 		int32_t lvl = entry ? entry->admin_level : 0;
+		if(entry && entry->admin_invest_cooldown_days > 0)
+			return false;
 		if(lvl >= sys::public_safety_balance::admin_level_max)
 			return false;
 		float cost = sys::public_safety_balance::admin_cost_base * float(lvl + 1);
@@ -4433,6 +4450,7 @@ void execute_perform_public_safety_action(sys::state& state, dcon::nation_id sou
 		float cost = sys::public_safety_balance::admin_cost_base * float(entry.admin_level + 1);
 		state.world.nation_set_stockpiles(source, economy::money, std::max(0.0f, treasury - cost));
 		++entry.admin_level;
+		entry.admin_invest_cooldown_days = int16_t(sys::public_safety_balance::admin_invest_cooldown_days);
 		return;
 	}
 	if(action == public_safety_action::run_crime_operation) {

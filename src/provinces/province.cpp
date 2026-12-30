@@ -631,14 +631,18 @@ bool can_integrate_colony(sys::state& state, dcon::state_instance_id id) {
 
 float colony_integration_cost(sys::state& state, dcon::state_instance_id id) {
 	/*
-	The point requirement is: define:COLONIZATION_CREATE_STATE_COST x number of provinces x 1v(either distance to capital /
+	The point requirement is: define:COLONIZATION_CREATE_STATE_COST x weighted number of provinces x 1v(either distance to capital /
 	COLONIZATION_COLONY_STATE_DISTANCE or 0 if it has a land connection to the capital).
+	Provinces that are cores of the owner count with define:CORE_INTEGRATION_CORE_COST_MULTIPLIER (default 0.05, i.e. 95% discount).
 	*/
 	bool entirely_overseas = true;
 	float prov_count = 0.0f;
 	for_each_province_in_state_instance(state, id, [&](dcon::province_id prov) {
 		entirely_overseas &= is_overseas(state, prov);
-		prov_count++;
+		if(state.world.province_get_is_owner_core(prov))
+			prov_count += state.defines.core_integration_core_cost_multiplier;
+		else
+			prov_count += 1.0f;
 	});
 	if(entirely_overseas) {
 		auto owner = state.world.state_instance_get_nation_from_state_ownership(id);
@@ -646,6 +650,151 @@ float colony_integration_cost(sys::state& state, dcon::state_instance_id id) {
 		return state.defines.colonization_create_state_cost * prov_count * std::max(distance / state.defines.colonization_colony_state_distance, 1.0f);
 	} else {
 		return 0.0f;
+	}
+}
+
+void monthly_core_update(sys::state& state) {
+	const uint16_t natural_months = uint16_t(std::max(1.0f, state.defines.core_natural_months));
+	const uint16_t decay_months_limit = uint16_t(std::max(1.0f, state.defines.core_decay_months));
+	const float majority_threshold = state.defines.core_majority_threshold;
+	const float decay_threshold = state.defines.core_decay_threshold;
+	const float second_tag_chance = state.defines.core_second_tag_chance;
+
+	// Natural cores: a state_instance where the dominant culture is the primary culture of both owner and
+	// controllers, and makes up > threshold of the population, keeps that condition for natural_months months.
+	for(auto si : state.world.in_state_instance) {
+		auto owner = state.world.state_instance_get_nation_from_state_ownership(si);
+		auto monitor = state.world.state_instance_get_core_majority_monitor(si);
+		auto dom = state.world.state_instance_get_dominant_culture(si);
+
+		bool eligible = bool(owner) && bool(dom) && state.world.nation_get_primary_culture(owner) == dom;
+		if(eligible) {
+			float total = state.world.state_instance_get_demographics(si, demographics::total);
+			float culture_pop = state.world.state_instance_get_demographics(si, demographics::to_key(state, dom));
+			eligible = total > 0.0f && culture_pop / total > majority_threshold;
+		}
+		if(eligible) {
+			for_each_province_in_state_instance(state, si, [&](dcon::province_id prov) {
+				auto controller = state.world.province_get_nation_from_province_control(prov);
+				if(!controller || state.world.nation_get_primary_culture(controller) != dom)
+					eligible = false;
+			});
+		}
+
+		bool monitor_active = bool(monitor) && state.world.core_majority_monitor_get_months(monitor) != 0;
+		if(!eligible) {
+			if(monitor_active)
+				state.world.delete_core_majority_monitor(monitor);
+			continue;
+		}
+
+		if(!monitor)
+			monitor = state.world.try_create_core_majority_monitor(si);
+		if(!monitor)
+			continue;
+
+		uint16_t months = 1;
+		if(monitor_active && state.world.core_majority_monitor_get_dominant_culture(monitor) == dom)
+			months = state.world.core_majority_monitor_get_months(monitor) + 1;
+
+		state.world.core_majority_monitor_set_dominant_culture(monitor, dom);
+		state.world.core_majority_monitor_set_months(monitor, months);
+
+		if(months >= natural_months) {
+			auto owner_identity = state.world.nation_get_identity_from_identity_holder(owner);
+			if(owner_identity) {
+				for_each_province_in_state_instance(state, si, [&](dcon::province_id prov) {
+					if(state.world.province_get_demographics(prov, demographics::to_key(state, dom)) > 0.0f)
+						add_core(state, prov, owner_identity);
+				});
+
+				if(second_tag_chance > 0.0f) {
+					auto random_bits = rng::get_random(state, uint32_t(si.id.index()) ^ uint32_t(state.current_date.value));
+					float roll = float(uint32_t(random_bits) & 0xFFFFu) / float(0x10000u);
+					if(roll < second_tag_chance) {
+						dcon::national_identity_id best;
+						int64_t best_score = -1;
+						for(auto ident : state.world.in_national_identity) {
+							if(ident.id == owner_identity || ident.get_primary_culture() != dom)
+								continue;
+							if(ident.get_is_not_releasable())
+								continue;
+
+							int64_t score = 0;
+							auto holder = state.world.national_identity_get_nation_from_identity_holder(ident.id);
+							if(holder) {
+								score += 1000;
+								if(state.world.nation_get_owned_province_count(holder) > 0)
+									score += 100;
+							} else {
+								score += 50;
+							}
+							auto cap = state.world.national_identity_get_capital(ident.id);
+							if(cap && state.world.province_get_state_membership(cap.id) == si.id)
+								score += 200;
+
+							if(score > best_score || (score == best_score && ident.id.index() < best.index())) {
+								best_score = score;
+								best = ident.id;
+							}
+						}
+						if(best) {
+							for_each_province_in_state_instance(state, si, [&](dcon::province_id prov) {
+								if(state.world.province_get_demographics(prov, demographics::to_key(state, dom)) > 0.0f)
+									add_core(state, prov, best);
+							});
+						}
+					}
+				}
+			}
+			state.world.delete_core_majority_monitor(monitor);
+		}
+	}
+
+	// Core decay: core of a foreign/unheld identity where the owner neither accepts nor has 10% of the culture
+	// for decay_months_limit consecutive months is removed.
+	// Iterate backwards so compacting deletions are safe.
+	for(uint32_t last = state.world.core_size(); last-- > 0;) {
+		dcon::core_id cid{dcon::core_id::value_base_t(last)};
+		auto prov = state.world.core_get_province(cid);
+		auto ident = state.world.core_get_identity(cid);
+		auto owner = state.world.province_get_nation_from_province_ownership(prov);
+		auto holder = state.world.national_identity_get_nation_from_identity_holder(ident);
+
+		bool decaying = bool(owner) && owner != holder;
+		if(decaying) {
+			auto culture = state.world.national_identity_get_primary_culture(ident);
+			if(!culture || nations::nation_accepts_culture(state, owner, culture))
+				decaying = false;
+		}
+		if(decaying) {
+			auto si = state.world.province_get_state_membership(prov);
+			float total = 0.0f;
+			float culture_pop = 0.0f;
+			if(si) {
+				total = state.world.state_instance_get_demographics(si, demographics::total);
+				culture_pop = state.world.state_instance_get_demographics(si,
+						demographics::to_key(state, state.world.national_identity_get_primary_culture(ident)));
+			} else {
+				total = state.world.province_get_demographics(prov, demographics::total);
+				culture_pop = state.world.province_get_demographics(prov,
+						demographics::to_key(state, state.world.national_identity_get_primary_culture(ident)));
+			}
+			float share = total > 0.0f ? culture_pop / total : 0.0f;
+			if(share >= decay_threshold)
+				decaying = false;
+		}
+
+		if(decaying) {
+			uint16_t months = state.world.core_get_decay_months(cid) + 1;
+			if(months >= decay_months_limit) {
+				remove_core(state, prov, ident);
+			} else {
+				state.world.core_set_decay_months(cid, months);
+			}
+		} else if(state.world.core_get_decay_months(cid) != 0) {
+			state.world.core_set_decay_months(cid, 0);
+		}
 	}
 }
 
@@ -914,6 +1063,16 @@ void change_province_owner(sys::state& state, dcon::province_id id, dcon::nation
 	}
 
 	
+	// Update ownership/control/rebel-control BEFORE transferring regiments: the armies created
+	// below call army_arrives_in_province, which computes battle roles and retreat paths that
+	// must already see the new province owner (otherwise e.g. `conquer` during a war leaves
+	// the new unit with no valid retreat destination).
+	state.world.province_set_nation_from_province_ownership(id, new_owner);
+	state.world.province_set_rebel_faction_from_province_rebel_control(id, dcon::rebel_faction_id{});
+	state.world.province_set_last_control_change(id, state.current_date);
+	state.world.province_set_nation_from_province_control(id, new_owner);
+	state.world.province_set_siege_progress(id, 0.0f);
+
 	if(new_owner) {
 		for(auto p : state.world.province_get_pop_location(id)) {
 			rebel::remove_pop_from_movement(state, p.get_pop());
@@ -945,12 +1104,6 @@ void change_province_owner(sys::state& state, dcon::province_id id, dcon::nation
 			}
 		}
 	}
-
-	state.world.province_set_nation_from_province_ownership(id, new_owner);
-	state.world.province_set_rebel_faction_from_province_rebel_control(id, dcon::rebel_faction_id{});
-	state.world.province_set_last_control_change(id, state.current_date);
-	state.world.province_set_nation_from_province_control(id, new_owner);
-	state.world.province_set_siege_progress(id, 0.0f);
 
 	military::eject_ships(state, id);
 	military::update_blackflag_status(state, id);

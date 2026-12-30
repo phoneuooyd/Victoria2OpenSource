@@ -1251,8 +1251,6 @@ DEPORTATION_PENDING_TAG;oczekujące
 DEPORTATION_TAB_DEPORTATIONS;Deportacje
 DEPORTATION_TAB_MOVEMENT;Kontrola ruchu
 DEPORTATION_TAB_CRIME;Przestepczosc
-DEPORTATION_MIN_MIL_LABEL;Militancja
-DEPORTATION_MIN_MIL_TOOLTIP;MIL > prog; prog 0 wylacza filtr.
 DEPORTATION_ONLY_NATIONALIST;Tylko nacjonalistyczni
 DEPORTATION_ONLY_REBEL;Tylko rebelianccy
 DEPORTATION_ONLY_ORGS_TOOLTIP;Zaznaczenie obu opcji oznacza nacjonalistyczna LUB rebeliancka. Czlonkiem organizacji nacjonalistycznej jest POP w ruchu niepodleglosciowym lub w pan-nacjonalistycznej frakcji rebelianckiej.
@@ -1348,6 +1346,7 @@ free_trade_explain_7;Jesteśmy z nimi w pokoju
 free_trade_explain_8;Mamy co najmniej $x$ punktów dyplomatycznych
 free_trade_explain_9;Docelowe AI nie jest naszym rywalem
 free_trade_explain_10;Nie jesteśmy rywalem docelowego AI
+free_trade_explain_12;Docelowe AI ma z nami co najmniej 75 relacji
 free_trade_explain_11;Docelowe AI zgadza się na umowę handlową
 free_trade_status_inactive;Nie mamy aktywnej umowy handlowej z $target$
 free_trade_status_until;Umowa handlowa obowiązuje do ?Y$date$?!

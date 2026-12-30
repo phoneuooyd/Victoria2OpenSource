@@ -4,6 +4,7 @@
 #include "demographics.hpp"
 #include "gui_element_types.hpp"
 #include "gui_common_elements.hpp"
+#include "economy_ui_info.hpp"
 #include "gui_graphics.hpp"
 #include "gui_population_window.hpp"
 #include "nations.hpp"
@@ -502,6 +503,8 @@ inline sys::deportation_campaign const* deportation_find_campaign_for_state(sys:
 	return it == state.deportation_campaigns.end() ? nullptr : &*it;
 }
 
+inline void add_deportation_cost_tooltip(sys::state& state, text::columnar_layout& contents, demographics::deportation_estimate const& e, sys::deportation_campaign const* campaign);
+
 inline bool deportation_is_province_source(sys::state& state, dcon::province_id p) {
 	if(!p || !state.local_player_nation)
 		return false;
@@ -828,6 +831,47 @@ public:
 	}
 	void update_tooltip(sys::state& state, int32_t, int32_t, text::columnar_layout& contents) noexcept override {
 		text::add_line(state, contents, "DEPORTATION_STOP");
+		text::add_line(state, contents, "DEPORTATION_STOP_TOOLTIP");
+	}
+};
+
+class deportation_start_button : public button_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto source_state = deportation_active_source_state(state, province);
+		disabled = !state.local_player_nation || !source_state
+			|| !command::can_configure_deportation_campaign(state, state.local_player_nation, source_state,
+				command::deportation_config_action::start_campaign, {}, {}, 0);
+	}
+	void button_action(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto source_state = deportation_active_source_state(state, province);
+		if(state.local_player_nation && source_state
+				&& command::can_configure_deportation_campaign(state, state.local_player_nation, source_state,
+					command::deportation_config_action::start_campaign, {}, {}, 0)) {
+			command::configure_deportation_campaign(state, state.local_player_nation, source_state,
+				command::deportation_config_action::start_campaign, {}, {}, 0);
+		}
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t, int32_t, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto source_state = deportation_active_source_state(state, province);
+		auto const* campaign = deportation_find_campaign_for_state(state, source_state);
+		if(!campaign) {
+			text::add_line(state, contents, "DEPORTATION_COST_NO_CAMPAIGN");
+			return;
+		}
+		if(campaign->active) {
+			text::add_line(state, contents, "DEPORTATION_START_ALREADY_ACTIVE");
+			return;
+		}
+		text::add_line(state, contents, "DEPORTATION_START_HEADER");
+		auto e = demographics::estimate_deportation_campaign(state, *campaign);
+		add_deportation_cost_tooltip(state, contents, e, campaign);
 	}
 };
 
@@ -2709,19 +2753,20 @@ inline table::column<dcon::trade_route_id> trade_route_7 = {
 	}
 };
 
+inline void rgo_populate_cell_tt(sys::state& state, ui::element_base* container, text::columnar_layout& contents, dcon::commodity_id id, econ_info::rgo_col_id col) {
+	auto p = retrieve<dcon::province_id>(state, container);
+	auto n = state.world.province_get_nation_from_province_ownership(p);
+	auto si = retrieve<dcon::state_instance_id>(state, container);
+	auto m = state.world.state_instance_get_market_from_local_market(si);
+	econ_info::populate_rgo_cell_tooltip(state, contents, p, m, n, id, col);
+}
+
 inline table::column<dcon::commodity_id> rgo_name = {
 	.sortable = true,
 	.header = "trade_good_name_header",
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
-		auto value_a = text::get_name_as_string(
-			state,
-			dcon::fatten(state.world, a)
-		);
-		auto value_b = text::get_name_as_string(
-			state,
-			dcon::fatten(state.world, b)
-		);
-
+		auto value_a = text::get_name_as_string(state, dcon::fatten(state.world, a));
+		auto value_b = text::get_name_as_string(state, dcon::fatten(state.world, b));
 		if(value_a != value_b)
 			return value_a > value_b;
 		else
@@ -2730,14 +2775,19 @@ inline table::column<dcon::commodity_id> rgo_name = {
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id item) {
 		std::string padding = item.index() < 10 ? "0" : "";
 		std::string description = "@$" + padding + std::to_string(item.index());
-
-		return description + text::get_name_as_string(
-			state,
-			dcon::fatten(state.world, item)
-		);
+		return description + text::get_name_as_string(state, dcon::fatten(state.world, item));
 	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::name);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::name);
+	},
+	.align = text::alignment::left,
+	.width_override = 140,
 	.cell_definition_string = "thin_cell_name",
-	.header_definition_string = "thin_cell_name"
+	.header_definition_string = "thin_cell_name",
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_price = {
@@ -2746,7 +2796,6 @@ inline table::column<dcon::commodity_id> rgo_price = {
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
 		auto si = retrieve<dcon::state_instance_id>(state, container);
 		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto av = economy::price(state, m, a);
 		auto bv = economy::price(state, m, b);
 		if(av != bv)
@@ -2757,10 +2806,29 @@ inline table::column<dcon::commodity_id> rgo_price = {
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
 		auto si = retrieve<dcon::state_instance_id>(state, container);
 		auto m = state.world.state_instance_get_market_from_local_market(si);
-
-		auto value = economy::price(state, m, id);
-		return text::format_money(value);
-	}
+		return text::format_money(economy::price(state, m, id));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::price);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::price);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto si = retrieve<dcon::state_instance_id>(state, container);
+		auto m = state.world.state_instance_get_market_from_local_market(si);
+		float local_p = economy::price(state, m, id);
+		float world_p = economy::price(state, id);
+		if(world_p > 0.0001f) {
+			float diff = (local_p - world_p) / world_p;
+			if(diff > 0.10f) return econ_info::palette::text_overcap;
+			if(diff < -0.10f) return econ_info::palette::text_positive;
+		}
+		return econ_info::palette::text_default;
+	},
+	.align = text::alignment::right,
+	.width_override = 62,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_amount = {
@@ -2768,9 +2836,6 @@ inline table::column<dcon::commodity_id> rgo_amount = {
 	.header = "rgo_output",
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
 		auto p = retrieve<dcon::province_id>(state, container);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto av = state.world.province_get_rgo_actual_production_per_good(p, a);
 		auto bv = state.world.province_get_rgo_actual_production_per_good(p, b);
 		if(av != bv)
@@ -2780,12 +2845,22 @@ inline table::column<dcon::commodity_id> rgo_amount = {
 	},
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
 		auto p = retrieve<dcon::province_id>(state, container);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
-		auto value = state.world.province_get_rgo_actual_production_per_good(p, id);
-		return text::format_float(value);
-	}
+		return text::format_float(state.world.province_get_rgo_actual_production_per_good(p, id));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::output);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::output);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		float val = state.world.province_get_rgo_actual_production_per_good(p, id);
+		return val > 0.001f ? econ_info::palette::text_default : econ_info::palette::text_inactive;
+	},
+	.align = text::alignment::right,
+	.width_override = 58,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_profit = {
@@ -2793,9 +2868,6 @@ inline table::column<dcon::commodity_id> rgo_profit = {
 	.header = "rgo_profit",
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
 		auto p = retrieve<dcon::province_id>(state, container);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto av = state.world.province_get_rgo_profit_per_good(p, a);
 		auto bv = state.world.province_get_rgo_profit_per_good(p, b);
 		if(av != bv)
@@ -2805,12 +2877,22 @@ inline table::column<dcon::commodity_id> rgo_profit = {
 	},
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
 		auto p = retrieve<dcon::province_id>(state, container);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
-		auto value = state.world.province_get_rgo_profit_per_good(p, id);
-		return text::format_money(value);
-	}
+		return text::format_money(state.world.province_get_rgo_profit_per_good(p, id));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::gross_revenue);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::gross_revenue);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		float val = state.world.province_get_rgo_profit_per_good(p, id);
+		return val > 0.001f ? econ_info::palette::text_positive : econ_info::palette::text_inactive;
+	},
+	.align = text::alignment::right,
+	.width_override = 66,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_expected_profit = {
@@ -2821,7 +2903,6 @@ inline table::column<dcon::commodity_id> rgo_expected_profit = {
 		auto n = state.world.province_get_nation_from_province_ownership(p);
 		auto si = retrieve<dcon::state_instance_id>(state, container);
 		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto av = economy::rgo_expected_worker_norm_profit(state, p, m, n, a);
 		auto bv = economy::rgo_expected_worker_norm_profit(state, p, m, n, b);
 		if(av != bv)
@@ -2834,37 +2915,57 @@ inline table::column<dcon::commodity_id> rgo_expected_profit = {
 		auto n = state.world.province_get_nation_from_province_ownership(p);
 		auto si = retrieve<dcon::state_instance_id>(state, container);
 		auto m = state.world.state_instance_get_market_from_local_market(si);
-
-		auto value = economy::rgo_expected_worker_norm_profit(state, p, m, n, id)
-			* state.defines.alice_rgo_per_size_employment;
-		return text::format_money(value);
-	}
+		return text::format_money(econ_info::compute_rgo_expected_profit_per_size(state, p, m, n, id));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::expected_per_size);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::expected_per_size);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		auto n = state.world.province_get_nation_from_province_ownership(p);
+		auto si = retrieve<dcon::state_instance_id>(state, container);
+		auto m = state.world.state_instance_get_market_from_local_market(si);
+		float max_emp = economy::rgo_max_employment(state, n, p, id);
+		if(max_emp <= 0.f) return econ_info::palette::text_inactive;
+		float expected_v = econ_info::compute_rgo_expected_profit_per_size(state, p, m, n, id);
+		float desired_v = econ_info::compute_rgo_desired_profit_per_size(state, p, m, n);
+		return expected_v >= desired_v ? econ_info::palette::text_positive : econ_info::palette::text_negative;
+	},
+	.align = text::alignment::right,
+	.width_override = 66,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_desired_profit = {
 	.sortable = true,
 	.header = "rgo_desired_profit",
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
+		// Desired hiring threshold is identical across all RGO goods in a province;
+		// keep deterministic commodity index order on ties.
 		return a.index() < b.index();
 	},
-	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
+	.view = [](sys::state& state, element_base* container, dcon::commodity_id) {
 		auto p = retrieve<dcon::province_id>(state, container);
 		auto n = state.world.province_get_nation_from_province_ownership(p);
 		auto si = retrieve<dcon::state_instance_id>(state, container);
 		auto m = state.world.state_instance_get_market_from_local_market(si);
-		auto pops = economy::rgo_relevant_population(state, p, n);
-		auto min_wage_factor = economy::pop_min_wage_factor(state, n);
-		auto pop_farmer_min_wage = economy::farmer_min_wage(state, m, min_wage_factor);
-		auto pop_laborer_min_wage = economy::laborer_min_wage(state, m, min_wage_factor);
-		bool is_mine = state.world.commodity_get_is_mine(state.world.province_get_rgo(p));
-		auto v = economy::rgo_desired_worker_norm_profit(
-			state, p, m, n,
-			is_mine ? pop_laborer_min_wage : pop_farmer_min_wage,
-			pops.total);
-
-		auto value = v * state.defines.alice_rgo_per_size_employment;
-		return text::format_money(value);
-	}
+		return text::format_money(econ_info::compute_rgo_desired_profit_per_size(state, p, m, n));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::desired_min);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::desired_min);
+	},
+	.text_color = [](sys::state&, element_base*, const dcon::commodity_id&) {
+		return econ_info::palette::text_gold;
+	},
+	.align = text::alignment::right,
+	.width_override = 62,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_employment = {
@@ -2872,10 +2973,6 @@ inline table::column<dcon::commodity_id> rgo_employment = {
 	.header = "rgo_employment",
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
 		auto p = retrieve<dcon::province_id>(state, container);
-		auto n = state.world.province_get_nation_from_province_ownership(p);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto av = state.world.province_get_rgo_employment_per_good(p, a);
 		auto bv = state.world.province_get_rgo_employment_per_good(p, b);
 		if(av != bv)
@@ -2885,13 +2982,22 @@ inline table::column<dcon::commodity_id> rgo_employment = {
 	},
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
 		auto p = retrieve<dcon::province_id>(state, container);
-		auto n = state.world.province_get_nation_from_province_ownership(p);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
-		auto value = state.world.province_get_rgo_employment_per_good(p, id);
-		return text::format_wholenum(int32_t(value));
-	}
+		return text::format_wholenum(int32_t(state.world.province_get_rgo_employment_per_good(p, id)));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::employment_actual);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::employment_actual);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		float val = state.world.province_get_rgo_employment_per_good(p, id);
+		return val > 0.5f ? econ_info::palette::text_default : econ_info::palette::text_inactive;
+	},
+	.align = text::alignment::right,
+	.width_override = 64,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_max_employment = {
@@ -2900,9 +3006,6 @@ inline table::column<dcon::commodity_id> rgo_max_employment = {
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
 		auto p = retrieve<dcon::province_id>(state, container);
 		auto n = state.world.province_get_nation_from_province_ownership(p);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto av = economy::rgo_max_employment(state, n, p, a);
 		auto bv = economy::rgo_max_employment(state, n, p, b);
 		if(av != bv)
@@ -2913,12 +3016,23 @@ inline table::column<dcon::commodity_id> rgo_max_employment = {
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
 		auto p = retrieve<dcon::province_id>(state, container);
 		auto n = state.world.province_get_nation_from_province_ownership(p);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
-		auto value = economy::rgo_max_employment(state, n, p, id);
-		return text::format_wholenum(int32_t(value));
-	}
+		return text::format_wholenum(int32_t(economy::rgo_max_employment(state, n, p, id)));
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::employment_max);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::employment_max);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		auto n = state.world.province_get_nation_from_province_ownership(p);
+		float val = economy::rgo_max_employment(state, n, p, id);
+		return val > 0.5f ? econ_info::palette::text_default : econ_info::palette::text_inactive;
+	},
+	.align = text::alignment::right,
+	.width_override = 64,
+	.has_tooltip = true
 };
 
 inline table::column<dcon::commodity_id> rgo_saturation = {
@@ -2927,18 +3041,12 @@ inline table::column<dcon::commodity_id> rgo_saturation = {
 	.compare = [](sys::state& state, element_base* container, dcon::commodity_id a, dcon::commodity_id b) {
 		auto p = retrieve<dcon::province_id>(state, container);
 		auto n = state.world.province_get_nation_from_province_ownership(p);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto ae = economy::rgo_max_employment(state, n, p, a);
 		auto be = economy::rgo_max_employment(state, n, p, b);
-
 		auto av = state.world.province_get_rgo_employment_per_good(p, a);
 		auto bv = state.world.province_get_rgo_employment_per_good(p, b);
-
 		auto ar = ae > 0.f ? av / ae : 0.f;
 		auto br = be > 0.f ? bv / be : 0.f;
-
 		if(ar != br)
 			return ar > br;
 		else
@@ -2947,15 +3055,50 @@ inline table::column<dcon::commodity_id> rgo_saturation = {
 	.view = [](sys::state& state, element_base* container, dcon::commodity_id id) {
 		auto p = retrieve<dcon::province_id>(state, container);
 		auto n = state.world.province_get_nation_from_province_ownership(p);
-		auto si = retrieve<dcon::state_instance_id>(state, container);
-		auto m = state.world.state_instance_get_market_from_local_market(si);
-
 		auto e = economy::rgo_max_employment(state, n, p, id);
 		auto v = state.world.province_get_rgo_employment_per_good(p, id);
 		auto r = e > 0.f ? v / e : 0.f;
-
 		return text::format_percentage(r);
-	}
+	},
+	.update_cell_tooltip = [](sys::state& state, element_base* container, text::columnar_layout& contents, const dcon::commodity_id& id, std::string) {
+		rgo_populate_cell_tt(state, container, contents, id, econ_info::rgo_col_id::utilization_pct);
+	},
+	.update_header_tooltip = [](sys::state& state, text::columnar_layout& contents, std::string const&) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::utilization_pct);
+	},
+	.text_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		auto n = state.world.province_get_nation_from_province_ownership(p);
+		float e = economy::rgo_max_employment(state, n, p, id);
+		float v = state.world.province_get_rgo_employment_per_good(p, id);
+		if(e <= 0.f || v <= 0.f) return econ_info::palette::text_inactive;
+		float r = v / e;
+		if(r > 1.001f) return econ_info::palette::text_overcap;
+		if(r >= 0.80f) return econ_info::palette::text_positive;
+		return econ_info::palette::text_gold;
+	},
+	.bar_ratio = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		auto n = state.world.province_get_nation_from_province_ownership(p);
+		float e = economy::rgo_max_employment(state, n, p, id);
+		float v = state.world.province_get_rgo_employment_per_good(p, id);
+		return e > 0.f ? (v / e) : 0.f;
+	},
+	.bar_color = [](sys::state& state, element_base* container, const dcon::commodity_id& id) {
+		auto p = retrieve<dcon::province_id>(state, container);
+		auto n = state.world.province_get_nation_from_province_ownership(p);
+		float e = economy::rgo_max_employment(state, n, p, id);
+		float v = state.world.province_get_rgo_employment_per_good(p, id);
+		float r = e > 0.f ? (v / e) : 0.f;
+		if(r > 1.001f) return econ_info::palette::overcap_bar;
+		if(r >= 0.80f) return econ_info::palette::positive_bar;
+		if(r > 0.001f) return econ_info::palette::gold_bar;
+		return econ_info::palette::neutral_bar;
+	},
+	.bar_overcap_marker = true,
+	.align = text::alignment::right,
+	.width_override = 68,
+	.has_tooltip = true
 };
 
 struct province_economy_toggle_signal { };
@@ -3059,11 +3202,6 @@ public:
 				set_text(state, text::produce_simple_string(state, state.world.religion_get_name(campaign->religion)));
 			else
 				set_text(state, text::produce_simple_string(state, "DEPORTATION_ALL_FILTER"));
-		} else if(name == "campaign_min_mil_value_native") {
-			if(campaign && campaign->min_militancy > 0)
-				set_text(state, ">" + std::to_string(campaign->min_militancy));
-			else
-				set_text(state, "-");
 		} else {
 			if(campaign && campaign->culture)
 				set_text(state, text::produce_simple_string(state, state.world.culture_get_name(campaign->culture)));
@@ -3085,8 +3223,6 @@ public:
 			text::add_line(state, contents, "DEPORTATION_POP_TYPE_TOOLTIP");
 		} else if(name == "campaign_religion_value_native") {
 			text::add_line(state, contents, "DEPORTATION_RELIGION_TOOLTIP");
-		} else if(name == "campaign_min_mil_value_native") {
-			text::add_line(state, contents, "DEPORTATION_MIN_MIL_TOOLTIP");
 		} else {
 			text::add_line(state, contents, "DEPORTATION_CULTURE_TOOLTIP");
 		}
@@ -3204,6 +3340,8 @@ inline void add_deportation_cost_tooltip(sys::state& state, text::columnar_layou
 			text::variable_type::y, e.transport_days_max);
 		text::add_line(state, contents, "DEPORTATION_COST_MORTALITY", text::variable_type::x, text::format_float(e.expected_deaths_total, 0));
 	}
+	if(!e.has_sources)
+		text::add_line(state, contents, "DEPORTATION_COST_NO_SOURCE");
 	text::add_line(state, contents, "DEPORTATION_COST_WORKFORCE", text::variable_type::x, text::format_float(e.workforce_loss_percent, 1));
 	if(e.condemnation_events_remaining > 0)
 		text::add_line(state, contents, "DEPORTATION_COST_CONDEMNATION", text::variable_type::x, e.condemnation_events_remaining);
@@ -3267,21 +3405,87 @@ public:
 	}
 };
 
+inline void movement_sync_draft(sys::state& state, dcon::province_id province) {
+	if(state.movement_control_draft_province_ui != province) {
+		state.movement_control_draft_province_ui = province;
+		state.movement_control_draft_pending_ui = false;
+	}
+	auto const* c = demographics::find_movement_control(state, province);
+	uint8_t active = c ? c->policy : uint8_t(sys::movement_policy::none);
+	if(state.movement_control_draft_pending_ui && state.movement_control_draft_policy_ui == active)
+		state.movement_control_draft_pending_ui = false;
+	if(!state.movement_control_draft_pending_ui)
+		state.movement_control_draft_policy_ui = active;
+}
+
+inline bool movement_control_usable(sys::state& state, dcon::province_id province) noexcept {
+	auto owner = state.world.province_get_nation_from_province_ownership(province);
+	return demographics::movement_control_in_domain(state, state.local_player_nation, owner)
+		&& !bool(state.world.province_get_rebel_faction_from_province_rebel_control(province));
+}
+
+inline bool movement_exemptions_editable(sys::state& state, dcon::province_id province) noexcept {
+	movement_sync_draft(state, province);
+	if(!movement_control_usable(state, province) || state.movement_control_draft_pending_ui)
+		return false;
+	auto const* c = demographics::find_movement_control(state, province);
+	return c && c->policy != uint8_t(sys::movement_policy::none) && c->policy != uint8_t(sys::movement_policy::lockdown);
+}
+
+inline void add_movement_exempt_tooltip(sys::state& state, text::columnar_layout& contents, dcon::province_id province) noexcept {
+	movement_sync_draft(state, province);
+	if(!movement_control_usable(state, province)) {
+		text::add_line(state, contents, "MOVEMENT_NOT_DOMAIN");
+		return;
+	}
+	auto const* c = demographics::find_movement_control(state, province);
+	if(state.movement_control_draft_pending_ui) {
+		text::add_line(state, contents, "MOVEMENT_EXEMPT_PENDING");
+		return;
+	}
+	if(!c || c->policy == uint8_t(sys::movement_policy::none)) {
+		text::add_line(state, contents, "MOVEMENT_EXEMPT_NO_CONTROL");
+		return;
+	}
+	if(c->policy == uint8_t(sys::movement_policy::lockdown)) {
+		text::add_line(state, contents, "MOVEMENT_EXEMPT_LOCKDOWN");
+	}
+}
+
 class movement_policy_button : public button_element_base {
 public:
 	sys::movement_policy target = sys::movement_policy::none;
+	dcon::gfx_object_id default_image;
+	void on_create(sys::state& state) noexcept override {
+		button_element_base::on_create(state);
+		default_image = base_data.data.button.button_image;
+	}
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		auto owner = state.world.province_get_nation_from_province_ownership(province);
-		disabled = !demographics::movement_control_in_domain(state, state.local_player_nation, owner)
-			|| bool(state.world.province_get_rebel_faction_from_province_rebel_control(province));
-		auto const* c = demographics::find_movement_control(state, province);
-		uint8_t cur = c ? c->policy : uint8_t(sys::movement_policy::none);
-		frame = (cur == uint8_t(target)) ? 1 : 0;
+		movement_sync_draft(state, province);
+		disabled = !movement_control_usable(state, province);
+		uint8_t shown = state.movement_control_draft_pending_ui
+			? state.movement_control_draft_policy_ui
+			: ([] (sys::state& s, dcon::province_id p) {
+				auto const* ctrl = demographics::find_movement_control(s, p);
+				return ctrl ? ctrl->policy : uint8_t(sys::movement_policy::none);
+			})(state, province);
+		bool selected = shown == uint8_t(target);
+		frame = selected ? 1 : 0;
+		if(state.deportation_active_button_gfx_ui)
+			base_data.data.button.button_image = selected ? state.deportation_active_button_gfx_ui : default_image;
 	}
 	void button_action(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		command::configure_movement_control(state, state.local_player_nation, province, command::movement_control_action::set_policy, int32_t(target));
+		movement_sync_draft(state, province);
+		if(!movement_control_usable(state, province))
+			return;
+		state.movement_control_draft_policy_ui = uint8_t(target);
+		auto const* c = demographics::find_movement_control(state, province);
+		uint8_t active = c ? c->policy : uint8_t(sys::movement_policy::none);
+		state.movement_control_draft_pending_ui = (state.movement_control_draft_policy_ui != active);
+		if(parent)
+			parent->impl_on_update(state);
 	}
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
 		return tooltip_behavior::variable_tooltip;
@@ -3298,6 +3502,61 @@ public:
 	}
 };
 
+class movement_start_button : public button_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		movement_sync_draft(state, province);
+		disabled = !state.local_player_nation || !movement_control_usable(state, province)
+			|| !state.movement_control_draft_pending_ui
+			|| !command::can_configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_policy, int32_t(state.movement_control_draft_policy_ui));
+	}
+	void button_action(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		movement_sync_draft(state, province);
+		if(!state.local_player_nation || !movement_control_usable(state, province) || !state.movement_control_draft_pending_ui)
+			return;
+		uint8_t target = state.movement_control_draft_policy_ui;
+		if(command::can_configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_policy, int32_t(target))) {
+			command::configure_movement_control(state, state.local_player_nation, province,
+				command::movement_control_action::set_policy, int32_t(target));
+		}
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		movement_sync_draft(state, province);
+		if(!movement_control_usable(state, province)) {
+			auto owner = state.world.province_get_nation_from_province_ownership(province);
+			text::add_line(state, contents, demographics::movement_control_in_domain(state, state.local_player_nation, owner)
+				? "MOVEMENT_START_REBEL" : "MOVEMENT_START_NOT_DOMAIN");
+			return;
+		}
+		if(!state.movement_control_draft_pending_ui) {
+			text::add_line(state, contents, "MOVEMENT_START_ALREADY_ACTIVE");
+			return;
+		}
+		uint8_t target = state.movement_control_draft_policy_ui;
+		if(target == uint8_t(sys::movement_policy::none)) {
+			text::add_line(state, contents, "MOVEMENT_START_HEADER");
+			text::add_line(state, contents, "MOVEMENT_START_NONE");
+			return;
+		}
+		text::add_line(state, contents, "MOVEMENT_START_HEADER");
+		if(target == uint8_t(sys::movement_policy::curfew))
+			text::add_line(state, contents, "MOVEMENT_POLICY_CURFEW_TOOLTIP");
+		else if(target == uint8_t(sys::movement_policy::quarantine))
+			text::add_line(state, contents, "MOVEMENT_POLICY_QUARANTINE_TOOLTIP");
+		else
+			text::add_line(state, contents, "MOVEMENT_POLICY_LOCKDOWN_TOOLTIP");
+		text::add_line(state, contents, "MOVEMENT_START_EXEMPT_NOTE");
+	}
+};
+
 class movement_status_text : public simple_text_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
@@ -3305,6 +3564,11 @@ public:
 		auto owner = state.world.province_get_nation_from_province_ownership(province);
 		if(!demographics::movement_control_in_domain(state, state.local_player_nation, owner)) {
 			set_text(state, text::produce_simple_string(state, "MOVEMENT_NOT_DOMAIN"));
+			return;
+		}
+		movement_sync_draft(state, province);
+		if(state.movement_control_draft_pending_ui) {
+			set_text(state, text::produce_simple_string(state, "MOVEMENT_STATUS_PENDING"));
 			return;
 		}
 		auto const* c = demographics::find_movement_control(state, province);
@@ -3352,13 +3616,13 @@ public:
 	}
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		auto owner = state.world.province_get_nation_from_province_ownership(province);
-		disabled = !demographics::movement_control_in_domain(state, state.local_player_nation, owner)
-			|| !demographics::find_movement_control(state, province);
+		disabled = !state.local_player_nation || !movement_exemptions_editable(state, province);
 		checkbox_button::on_update(state);
 	}
 	void button_action(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
+		if(!state.local_player_nation || !movement_exemptions_editable(state, province))
+			return;
 		auto const* c = demographics::find_movement_control(state, province);
 		if(!c)
 			return;
@@ -3366,19 +3630,33 @@ public:
 		auto act = is_rebel ? command::movement_control_action::toggle_exempt_rebel : command::movement_control_action::toggle_exempt_nationalist;
 		command::configure_movement_control(state, state.local_player_nation, province, act, next ? 1 : 0);
 	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		add_movement_exempt_tooltip(state, contents, province);
+		if(!movement_exemptions_editable(state, province))
+			return;
+		text::add_line(state, contents, is_rebel ? "MOVEMENT_EXEMPT_REBEL_TOOLTIP" : "MOVEMENT_EXEMPT_NATIONALIST_TOOLTIP");
+	}
 };
 
 class movement_clear_button : public button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
-		auto owner = state.world.province_get_nation_from_province_ownership(province);
-		disabled = !demographics::movement_control_in_domain(state, state.local_player_nation, owner)
-			|| !demographics::find_movement_control(state, province);
+		movement_sync_draft(state, province);
+		disabled = !state.local_player_nation || !movement_control_usable(state, province)
+			|| (!demographics::find_movement_control(state, province) && !state.movement_control_draft_pending_ui);
 	}
 	void button_action(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
+		if(!state.local_player_nation || !movement_control_usable(state, province))
+			return;
 		command::configure_movement_control(state, state.local_player_nation, province, command::movement_control_action::clear_control, 0);
+		state.movement_control_draft_policy_ui = uint8_t(sys::movement_policy::none);
+		state.movement_control_draft_pending_ui = false;
 	}
 };
 
@@ -3393,9 +3671,9 @@ public:
 		}
 		auto crime = state.world.province_get_crime(province);
 		if(!crime) {
-			set_text(state, text::produce_simple_string(state, "CRIME_CURRENT_LABEL") + " " + text::produce_simple_string(state, "CRIME_NONE"));
+			set_text(state, text::produce_simple_string(state, "CRIME_NONE"));
 		} else {
-			set_text(state, text::produce_simple_string(state, "CRIME_CURRENT_LABEL") + " " + text::produce_simple_string(state, state.culture_definitions.crimes[crime].name));
+			set_text(state, text::produce_simple_string(state, state.culture_definitions.crimes[crime].name));
 		}
 	}
 };
@@ -3405,7 +3683,7 @@ public:
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
 		float pct = province::crime_fighting_efficiency(state, province) * 100.0f;
-		set_text(state, text::produce_simple_string(state, "CRIME_FIGHTING_LABEL") + " " + text::format_float(pct, 1) + "%");
+		set_text(state, text::format_float(pct, 1) + "%");
 	}
 };
 
@@ -3414,7 +3692,7 @@ public:
 	void on_update(sys::state& state) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
 		float pct = demographics::province_bureaucrat_share(state, province) * 100.0f;
-		set_text(state, text::produce_simple_string(state, "CRIME_ADMIN_SHARE_LABEL") + " " + text::format_float(pct, 2) + "% / 2.0%");
+		set_text(state, text::format_float(pct, 2) + "% / 2.0%");
 	}
 };
 
@@ -3424,7 +3702,7 @@ public:
 		auto province = retrieve<dcon::province_id>(state, parent);
 		auto const* entry = demographics::find_crime_control(state, province);
 		int32_t lvl = entry ? entry->admin_level : 0;
-		set_text(state, text::produce_simple_string(state, "CRIME_ADMIN_LEVEL_LABEL") + " " + std::to_string(lvl) + "/10 (+" + std::to_string(lvl * 2) + "%)");
+		set_text(state, std::to_string(lvl) + "/10 (+" + std::to_string(lvl * 2) + "%)");
 	}
 };
 
@@ -3443,6 +3721,11 @@ public:
 		auto province = retrieve<dcon::province_id>(state, parent);
 		auto const* entry = demographics::find_crime_control(state, province);
 		int32_t lvl = entry ? entry->admin_level : 0;
+		text::add_line(state, contents, "CRIME_INVEST_STORY");
+		if(entry && entry->admin_invest_cooldown_days > 0) {
+			text::add_line(state, contents, "CRIME_INVEST_COOLDOWN", text::variable_type::x, int32_t(entry->admin_invest_cooldown_days));
+			return;
+		}
 		if(lvl >= sys::public_safety_balance::admin_level_max) {
 			text::add_line(state, contents, "COMMON_MAX_LEVEL");
 			return;
@@ -3451,6 +3734,18 @@ public:
 		text::add_line(state, contents, "CRIME_INVEST_TOOLTIP", text::variable_type::x, text::format_float(cost, 0));
 		if(state.world.nation_get_stockpiles(state.local_player_nation, economy::money) < cost)
 			text::add_line(state, contents, "COMMON_NO_FUNDS");
+	}
+};
+
+class crime_invest_status_text : public simple_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto province = retrieve<dcon::province_id>(state, parent);
+		auto const* entry = demographics::find_crime_control(state, province);
+		if(entry && entry->admin_invest_cooldown_days > 0)
+			set_text(state, text::produce_simple_string(state, "CRIME_INVEST_STATUS_COOLDOWN"));
+		else
+			set_text(state, text::produce_simple_string(state, "CRIME_INVEST_STATUS_READY"));
 	}
 };
 
@@ -3467,6 +3762,7 @@ public:
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override { return tooltip_behavior::variable_tooltip; }
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
 		auto province = retrieve<dcon::province_id>(state, parent);
+		text::add_line(state, contents, "CRIME_OPERATION_STORY");
 		text::add_line(state, contents, "CRIME_OPERATION_TOOLTIP");
 		if(demographics::province_bureaucrat_share(state, province) < sys::public_safety_balance::bureaucrat_share_required)
 			text::add_line(state, contents, "CRIME_OPERATION_NO_ADMIN");
@@ -3476,6 +3772,14 @@ public:
 			if(entry->operation_cooldown_days > 0)
 				text::add_line(state, contents, "CRIME_OPERATION_COOLDOWN", text::variable_type::x, int32_t(entry->operation_cooldown_days));
 		}
+	}
+};
+
+class crime_start_button : public crime_operation_button {
+public:
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		text::add_line(state, contents, "CRIME_START_HEADER");
+		crime_operation_button::update_tooltip(state, x, y, contents);
 	}
 };
 
@@ -3619,6 +3923,7 @@ private:
 
 	static bool is_global_control(std::string_view name) noexcept {
 		return name == "campaign_background"
+			|| name == "deportation_active_button_style"
 			|| name == "close_button"
 			|| name == "deportation_tab_deportations_native"
 			|| name == "deportation_tab_movement_native"
@@ -3633,19 +3938,16 @@ private:
 			|| name == "campaign_religion_slider_label"
 			|| name == "campaign_daily_slider_label"
 			|| name == "campaign_total_slider_label"
-			|| name == "campaign_min_mil_label"
 			|| name == "campaign_culture_value_native"
 			|| name == "campaign_pop_type_value_native"
 			|| name == "campaign_religion_value_native"
 			|| name == "campaign_daily_value_native"
 			|| name == "campaign_remaining_value_native"
-			|| name == "campaign_min_mil_value_native"
 			|| name == "deportation_culture_slider_native"
 			|| name == "deportation_pop_type_slider_native"
 			|| name == "deportation_religion_slider_native"
 			|| name == "deportation_daily_slider_native"
 			|| name == "deportation_total_slider_native"
-			|| name == "deportation_min_mil_slider_native"
 			|| name == "deportation_filter_nationalist_native"
 			|| name == "deportation_filter_nationalist_label"
 			|| name == "deportation_filter_rebel_native"
@@ -3659,18 +3961,25 @@ public:
 	public:
 		deportation_tab target = deportation_tab::deportations;
 		int16_t base_y = 0;
+		dcon::gfx_object_id default_image;
 		void on_create(sys::state& state) noexcept override {
 			button_element_base::on_create(state);
 			base_y = base_data.position.y;
+			default_image = base_data.data.button.button_image;
 		}
 		void on_update(sys::state& state) noexcept override {
 			bool active = parent && static_cast<deportation_campaign_window*>(parent)->active_tab == target;
 			frame = active ? 1 : 0;
-			disabled = active;
+			disabled = false;
+			if(state.deportation_active_button_gfx_ui)
+				base_data.data.button.button_image = active ? state.deportation_active_button_gfx_ui : default_image;
 		}
 		void button_action(sys::state& state) noexcept override {
 			if(parent) {
-				static_cast<deportation_campaign_window*>(parent)->active_tab = target;
+				auto* w = static_cast<deportation_campaign_window*>(parent);
+				if(w->active_tab == target)
+					return;
+				w->active_tab = target;
 				parent->impl_on_update(state);
 			}
 		}
@@ -3684,6 +3993,11 @@ public:
 		tab3_controls.clear();
 		for(auto& c : children) {
 			auto name = state.to_string_view(c->base_data.name);
+			if(name == "deportation_active_button_style") {
+				state.deportation_active_button_gfx_ui = c->base_data.data.image.gfx_object;
+				c->set_visible(state, false);
+				continue;
+			}
 			if(is_global_control(name))
 				continue;
 			if(name.starts_with("movement_"))
@@ -3776,9 +4090,11 @@ public:
 		}
 		if(name == "deportation_stop_native")
 			return make_element_by_type<deportation_stop_button>(state, id);
+		if(name == "deportation_start_native")
+			return make_element_by_type<deportation_start_button>(state, id);
 		if(name == "campaign_culture_value_native" || name == "campaign_pop_type_value_native"
 				|| name == "campaign_religion_value_native" || name == "campaign_daily_value_native"
-				|| name == "campaign_remaining_value_native" || name == "campaign_min_mil_value_native")
+				|| name == "campaign_remaining_value_native")
 			return make_element_by_type<deportation_slider_value_text>(state, id);
 		if(name == "deportation_category_primary_native" || name == "deportation_category_accepted_native"
 				|| name == "deportation_category_nonaccepted_native")
@@ -3817,8 +4133,14 @@ public:
 			ptr->is_rebel = true;
 			return ptr;
 		}
+		if(name == "movement_start_native")
+			return make_element_by_type<movement_start_button>(state, id);
 		if(name == "movement_clear_native")
 			return make_element_by_type<movement_clear_button>(state, id);
+		if(name == "crime_invest_status_native")
+			return make_element_by_type<crime_invest_status_text>(state, id);
+		if(name == "crime_start_native")
+			return make_element_by_type<crime_start_button>(state, id);
 		if(name == "crime_current_name_native")
 			return make_element_by_type<crime_current_name_text>(state, id);
 		if(name == "crime_fighting_percent_native")
@@ -3876,6 +4198,485 @@ public:
 	}
 };
 
+struct rgo_mode_toggle_signal { };
+struct rgo_side_panel_toggle_signal { };
+struct rgo_trade_routes_toggle_signal { };
+struct rgo_side_panel_close_signal { };
+
+// Compact styled parchment/bronze action button used in the RGO header strip & side panel
+class rgo_styled_button : public element_base {
+public:
+	std::string label;
+	std::string tooltip_key;
+	bool active = false;
+	std::function<void(sys::state&, rgo_styled_button*)> on_click;
+
+	text::layout text_layout;
+	std::string cached_label;
+	uint16_t font_handle = 0;
+
+	void on_create(sys::state& state) noexcept override {
+		element_base::on_create(state);
+		font_handle = text::name_into_font_id(state, "garamond_14");
+	}
+
+	void set_label(sys::state& state, std::string const& s) noexcept {
+		if(s == cached_label)
+			return;
+		cached_label = s;
+		label = s;
+		text_layout.contents.clear();
+		text_layout.number_of_lines = 0;
+		text::single_line_layout sl{
+			text_layout,
+			text::layout_parameters{ 2, 0, int16_t(std::max(1, base_data.size.x - 4)), int16_t(base_data.size.y), font_handle, 0, text::alignment::center, text::text_color::black, true, true },
+			state.world.locale_get_native_rtl(state.font_collection.get_current_locale()) ? text::layout_base::rtl_status::rtl : text::layout_base::rtl_status::ltr
+		};
+		sl.add_text(state, cached_label);
+	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		auto rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+		bool hovered = (this == state.ui_state.under_mouse);
+		auto bg = active ? econ_info::palette::parchment_selected
+			: (hovered ? econ_info::palette::parchment_hover : econ_info::palette::header_band);
+		econ_info::draw_bordered_panel(state, float(x), float(y), float(base_data.size.x), float(base_data.size.y),
+			bg, econ_info::palette::frame_dark, econ_info::palette::frame_bronze, base_data.get_rotation(), rtl);
+		if(!text_layout.contents.empty()) {
+			auto linesz = state.font_collection.line_height(state, font_handle);
+			float ycentered = (float(base_data.size.y) - linesz) * 0.5f;
+			auto cmod = ui::get_color_modification(hovered, false, true);
+			for(auto& t : text_layout.contents) {
+				ui::render_text_chunk(state, t, float(x) + t.x, float(y) + ycentered, font_handle, econ_info::palette::text_default, cmod);
+			}
+		}
+	}
+
+	message_result test_mouse(sys::state&, int32_t, int32_t, mouse_probe_type type) noexcept override {
+		if(type == mouse_probe_type::click || type == mouse_probe_type::tooltip)
+			return message_result::consumed;
+		return message_result::unseen;
+	}
+
+	message_result on_lbutton_down(sys::state& state, int32_t, int32_t, sys::key_modifiers) noexcept override {
+		sound::play_interface_sound(state, sound::get_click_sound(state), state.user_settings.interface_volume * state.user_settings.master_volume);
+		if(on_click)
+			on_click(state, this);
+		return message_result::consumed;
+	}
+
+	tooltip_behavior has_tooltip(sys::state&) noexcept override {
+		return tooltip_key.empty() ? tooltip_behavior::no_tooltip : tooltip_behavior::variable_tooltip;
+	}
+
+	void update_tooltip(sys::state& state, int32_t, int32_t, text::columnar_layout& contents) noexcept override {
+		if(!tooltip_key.empty()) {
+			econ_info::add_tooltip_text(state, contents, tooltip_key, text::text_color::white);
+		}
+	}
+};
+
+// Helper to draw a crisp single-line label anywhere inside a custom parchment card
+inline void rgo_draw_text_line(
+	sys::state& state,
+	float x, float y, int16_t w,
+	std::string_view str,
+	uint16_t font_handle,
+	ogl::color3f color,
+	text::alignment align = text::alignment::left
+) noexcept {
+	text::layout lay;
+	bool rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+	text::single_line_layout sl{
+		lay,
+		text::layout_parameters{ 0, 0, w, 20, font_handle, 0, align, text::text_color::black, true, true },
+		rtl ? text::layout_base::rtl_status::rtl : text::layout_base::rtl_status::ltr
+	};
+	sl.add_text(state, str);
+	for(auto& t : lay.contents) {
+		ui::render_text_chunk(state, t, x + t.x, y, font_handle, color, ogl::color_modification::none);
+	}
+}
+
+// Draws subtle group header bands and bronze underlines behind table_rgo_headers
+class rgo_group_header_band : public element_base {
+public:
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		auto rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+		// Group 1: RGO Overview (cols 0..2 -> x=22..282, w=260)
+		econ_info::draw_rect(state, float(x + 22), float(y + 32), 259.f, 22.f, econ_info::palette::header_band, base_data.get_rotation(), rtl);
+		econ_info::draw_rect(state, float(x + 22), float(y + 52), 259.f, 2.f, econ_info::palette::frame_bronze, base_data.get_rotation(), rtl);
+		// Group 2: Revenue & Threshold (cols 3..5 -> x=282..476, w=194)
+		econ_info::draw_rect(state, float(x + 282), float(y + 32), 193.f, 22.f, econ_info::palette::header_band_alt, base_data.get_rotation(), rtl);
+		econ_info::draw_rect(state, float(x + 282), float(y + 52), 193.f, 2.f, econ_info::palette::frame_bronze, base_data.get_rotation(), rtl);
+		// Group 3: Employment (cols 6..8 -> x=476..672, w=196)
+		econ_info::draw_rect(state, float(x + 476), float(y + 32), 196.f, 22.f, econ_info::palette::header_band, base_data.get_rotation(), rtl);
+		econ_info::draw_rect(state, float(x + 476), float(y + 52), 196.f, 2.f, econ_info::palette::frame_bronze, base_data.get_rotation(), rtl);
+	}
+};
+
+// Compact bottom legend bar for semantic colors + click-for-charts hint
+class rgo_footer_legend_bar : public element_base {
+	uint16_t font_handle = 0;
+public:
+	void on_create(sys::state& state) noexcept override {
+		element_base::on_create(state);
+		font_handle = text::name_into_font_id(state, "garamond_12");
+	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		auto rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+		econ_info::draw_rect(state, float(x), float(y), float(base_data.size.x), float(base_data.size.y),
+			econ_info::palette::parchment_alt, base_data.get_rotation(), rtl);
+		econ_info::draw_rect(state, float(x), float(y), float(base_data.size.x), 1.f,
+			econ_info::palette::frame_bronze, base_data.get_rotation(), rtl);
+
+		float cy = float(y) + 6.f;
+		float sx = float(x) + 8.f;
+		auto draw_item = [&](ogl::color3f swatch, std::string_view key, int16_t w) {
+			econ_info::draw_rect(state, sx, cy + 4.f, 8.f, 8.f, swatch, base_data.get_rotation(), rtl);
+			rgo_draw_text_line(state, sx + 12.f, cy, w, text::produce_simple_string(state, key), font_handle, econ_info::palette::text_default);
+			sx += float(w) + 16.f;
+		};
+		draw_item(econ_info::palette::positive_bar, "econ_rgo_legend_favorable", 96);
+		draw_item(econ_info::palette::negative_bar, "econ_rgo_legend_below", 74);
+		draw_item(econ_info::palette::overcap_bar, "econ_rgo_legend_overcap", 78);
+		draw_item(econ_info::palette::neutral_bar, "econ_rgo_legend_inactive", 60);
+
+		rgo_draw_text_line(state, float(x + base_data.size.x - 196), cy, 188,
+			text::produce_simple_string(state, "econ_rgo_click_for_charts"),
+			font_handle, econ_info::palette::text_gold, text::alignment::right);
+	}
+};
+
+// Separate adjacent pop-out side window with real charts & economic breakdown
+// (positioned right beside local_economy_view so it never obscures the RGO table)
+class rgo_charts_side_window : public window_element_base {
+	ui::line_graph* price_graph = nullptr;
+	rgo_styled_button* close_btn = nullptr;
+	rgo_styled_button* trade_routes_btn = nullptr;
+
+	uint16_t font_title = 0;
+	uint16_t font_section = 0;
+	uint16_t font_body = 0;
+	uint16_t font_small = 0;
+
+	// Cached snapshot updated in on_update() — avoids heavy work inside render()
+	dcon::commodity_id cached_cid{};
+	dcon::province_id cached_pid{};
+	std::string cached_comm_name;
+	bool cached_is_primary = false;
+	float cached_local_price = 0.f;
+	float cached_world_price = 0.f;
+	float cached_hist_min = 0.f;
+	float cached_hist_max = 0.f;
+	float cached_emp = 0.f;
+	float cached_max_emp = 0.f;
+	float cached_owner_share = 0.f;
+	float cached_output = 0.f;
+	float cached_gross_rev = 0.f;
+	float cached_expected = 0.f;
+	float cached_desired = 0.f;
+	econ_info::rgo_efficiency_breakdown cached_eff{};
+
+public:
+	bool trade_routes_open = false;
+
+	void on_create(sys::state& state) noexcept override {
+		window_element_base::on_create(state);
+		font_title = text::name_into_font_id(state, "vic_18_black");
+		font_section = text::name_into_font_id(state, "garamond_14");
+		font_body = text::name_into_font_id(state, "garamond_14");
+		font_small = text::name_into_font_id(state, "garamond_12");
+
+		// Close button [X]
+		{
+			auto btn = std::make_unique<rgo_styled_button>();
+			btn->base_data.position = ui::xy_pair{ int16_t(base_data.size.x - 28), 8 };
+			btn->base_data.size = ui::xy_pair{ 20, 20 };
+			btn->tooltip_key = "close";
+			btn->on_click = [](sys::state& st, rgo_styled_button* self) {
+				if(self->parent && self->parent->parent) {
+					send<rgo_side_panel_close_signal>(st, self->parent->parent, {});
+				}
+			};
+			btn->on_create(state);
+			btn->set_label(state, "X");
+			close_btn = btn.get();
+			add_child_to_front(std::move(btn));
+		}
+
+		// Trade Routes toggle button at the bottom of the side window
+		{
+			auto btn = std::make_unique<rgo_styled_button>();
+			btn->base_data.position = ui::xy_pair{ 12, int16_t(base_data.size.y - 34) };
+			btn->base_data.size = ui::xy_pair{ int16_t(base_data.size.x - 24), 22 };
+			btn->tooltip_key = "econ_rgo_trade_routes_tt";
+			btn->on_click = [](sys::state& st, rgo_styled_button* self) {
+				if(self->parent && self->parent->parent) {
+					send<rgo_trade_routes_toggle_signal>(st, self->parent->parent, {});
+				}
+			};
+			btn->on_create(state);
+			btn->set_label(state, text::produce_simple_string(state, "econ_rgo_show_trade_routes"));
+			trade_routes_btn = btn.get();
+			add_child_to_front(std::move(btn));
+		}
+
+		// Reuse Project Alice's existing 32-sample line_graph widget for global price history
+		{
+			auto lg = std::make_unique<ui::line_graph>(32);
+			lg->base_data.position = ui::xy_pair{ 20, 118 };
+			lg->base_data.size = ui::xy_pair{ int16_t(base_data.size.x - 40), 58 };
+			lg->is_coloured = true;
+			lg->r = 0.42f;
+			lg->g = 0.28f;
+			lg->b = 0.10f;
+			lg->on_create(state);
+			price_graph = lg.get();
+			add_child_to_front(std::move(lg));
+		}
+	}
+
+	void on_update(sys::state& state) noexcept override {
+		auto p = retrieve<dcon::province_id>(state, parent);
+		auto si = retrieve<dcon::state_instance_id>(state, parent);
+		auto m = state.world.state_instance_get_market_from_local_market(si);
+		auto n = state.world.province_get_nation_from_province_ownership(p);
+		auto cid = state.selected_trade_good;
+
+		cached_pid = p;
+		cached_cid = cid;
+
+		if(trade_routes_btn) {
+			trade_routes_btn->active = trade_routes_open;
+			trade_routes_btn->set_label(state, text::produce_simple_string(state,
+				trade_routes_open ? "econ_rgo_hide_trade_routes" : "econ_rgo_show_trade_routes"));
+		}
+
+		if(!cid || !p || !m || !n) {
+			if(price_graph) price_graph->set_visible(state, false);
+			return;
+		}
+
+		cached_comm_name = econ_info::get_commodity_name_with_icon(state, cid);
+		cached_is_primary = (state.world.province_get_rgo(p) == cid);
+		cached_local_price = economy::price(state, m, cid);
+		cached_world_price = economy::price(state, cid);
+		cached_emp = state.world.province_get_rgo_employment_per_good(p, cid);
+		cached_max_emp = economy::rgo_max_employment(state, n, p, cid);
+		cached_owner_share = state.world.province_get_landowners_share(p) + state.world.province_get_capitalists_share(p);
+		cached_output = state.world.province_get_rgo_actual_production_per_good(p, cid);
+		cached_gross_rev = state.world.province_get_rgo_profit_per_good(p, cid);
+		cached_expected = econ_info::compute_rgo_expected_profit_per_size(state, p, m, n, cid);
+		cached_desired = econ_info::compute_rgo_desired_profit_per_size(state, p, m, n);
+		cached_eff = econ_info::compute_rgo_efficiency_breakdown(state, n, p, cid);
+
+		if(price_graph) {
+			price_graph->set_visible(state, true);
+			std::vector<float> datapoints(32);
+			auto newest_index = economy::most_recent_price_record_index(state);
+			float min_p = state.world.commodity_get_price_record(cid, newest_index);
+			float max_p = min_p;
+			for(uint32_t i = 0; i < 32; ++i) {
+				float val = state.world.commodity_get_price_record(
+					cid, (newest_index + i + economy::price_history_length - 32) % economy::price_history_length);
+				datapoints[i] = val;
+				min_p = std::min(min_p, val);
+				max_p = std::max(max_p, val);
+			}
+			cached_hist_min = min_p;
+			cached_hist_max = max_p;
+			price_graph->set_data_points(state, datapoints, min_p, max_p);
+		}
+	}
+
+	message_result test_mouse(sys::state&, int32_t, int32_t, mouse_probe_type type) noexcept override {
+		if(type == mouse_probe_type::click || type == mouse_probe_type::tooltip || type == mouse_probe_type::scroll)
+			return message_result::consumed;
+		return message_result::unseen;
+	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		auto rtl = state.world.locale_get_native_rtl(state.font_collection.get_current_locale());
+		float w = float(base_data.size.x);
+		float h = float(base_data.size.y);
+		int16_t cw = int16_t(base_data.size.x - 24);
+
+		// Outer parchment panel frame
+		econ_info::draw_bordered_panel(state, float(x), float(y), w, h,
+			econ_info::palette::parchment_bg, econ_info::palette::frame_dark, econ_info::palette::frame_bronze,
+			base_data.get_rotation(), rtl);
+
+		// Title bar band
+		econ_info::draw_rect(state, float(x + 3), float(y + 3), w - 6.f, 30.f, econ_info::palette::header_band, base_data.get_rotation(), rtl);
+		econ_info::draw_rect(state, float(x + 3), float(y + 33), w - 6.f, 1.f, econ_info::palette::frame_bronze, base_data.get_rotation(), rtl);
+
+		if(!cached_cid || !cached_pid) {
+			rgo_draw_text_line(state, float(x + 12), float(y + 10), cw - 28,
+				text::produce_simple_string(state, "econ_rgo_side_title"), font_title, econ_info::palette::text_default);
+			rgo_draw_text_line(state, float(x + 16), float(y + 80), cw - 8,
+				text::produce_simple_string(state, "econ_rgo_select_good_prompt"), font_body, econ_info::palette::text_inactive, text::alignment::center);
+			window_element_base::render(state, x, y);
+			return;
+		}
+
+		// Header commodity name + Primary tag
+		std::string title_text = cached_comm_name;
+		if(cached_is_primary) {
+			title_text += "  [" + text::produce_simple_string(state, "econ_rgo_primary_badge") + "]";
+		}
+		rgo_draw_text_line(state, float(x + 12), float(y + 9), cw - 26, title_text, font_title, econ_info::palette::text_default);
+
+		// ---- Card 1: Price Comparison (y=40..84) ----
+		float cy = float(y + 40);
+		econ_info::draw_bordered_panel(state, float(x + 10), cy, w - 20.f, 44.f,
+			econ_info::palette::parchment_card, econ_info::palette::divider_subtle, econ_info::palette::parchment_bg, base_data.get_rotation(), rtl);
+		rgo_draw_text_line(state, float(x + 18), cy + 5.f, 130,
+			text::produce_simple_string(state, "econ_rgo_local_price"), font_small, econ_info::palette::text_inactive);
+		rgo_draw_text_line(state, float(x + 18), cy + 20.f, 110,
+			text::format_money(cached_local_price), font_body, econ_info::palette::text_default);
+
+		rgo_draw_text_line(state, float(x + 122), cy + 5.f, 120,
+			text::produce_simple_string(state, "econ_rgo_global_median_price"), font_small, econ_info::palette::text_inactive);
+		rgo_draw_text_line(state, float(x + 122), cy + 20.f, 110,
+			text::format_money(cached_world_price), font_body, econ_info::palette::text_default);
+
+		if(cached_world_price > 0.0001f) {
+			float diff = (cached_local_price - cached_world_price) / cached_world_price;
+			auto dc = diff > 0.05f ? econ_info::palette::text_overcap : (diff < -0.05f ? econ_info::palette::text_positive : econ_info::palette::text_default);
+			rgo_draw_text_line(state, float(x + 236), cy + 5.f, 80,
+				text::produce_simple_string(state, "econ_rgo_price_diff_short"), font_small, econ_info::palette::text_inactive, text::alignment::right);
+			rgo_draw_text_line(state, float(x + 236), cy + 20.f, 80,
+				econ_info::format_signed_pct(diff), font_body, dc, text::alignment::right);
+		}
+
+		// ---- Card 2: Global Price History Chart (32 samples, y=90..198) ----
+		cy = float(y + 90);
+		econ_info::draw_bordered_panel(state, float(x + 10), cy, w - 20.f, 108.f,
+			econ_info::palette::parchment_card, econ_info::palette::divider_subtle, econ_info::palette::parchment_bg, base_data.get_rotation(), rtl);
+		rgo_draw_text_line(state, float(x + 18), cy + 6.f, cw - 12,
+			text::produce_simple_string(state, "econ_rgo_price_history_title"), font_section, econ_info::palette::text_default);
+		// Plot backdrop rectangle behind the line_graph
+		econ_info::draw_rect(state, float(x + 18), cy + 26.f, w - 36.f, 62.f, econ_info::palette::parchment_alt, base_data.get_rotation(), rtl);
+		// High / Low labels
+		rgo_draw_text_line(state, float(x + 18), cy + 89.f, 140,
+			text::produce_simple_string(state, "econ_rgo_hist_low") + ": " + text::format_money(cached_hist_min),
+			font_small, econ_info::palette::text_inactive);
+		rgo_draw_text_line(state, float(x + 170), cy + 89.f, 148,
+			text::produce_simple_string(state, "econ_rgo_hist_high") + ": " + text::format_money(cached_hist_max),
+			font_small, econ_info::palette::text_inactive, text::alignment::right);
+
+		// ---- Card 3: Employment vs Capacity Bar (y=204..264) ----
+		cy = float(y + 204);
+		float util = cached_max_emp > 0.f ? (cached_emp / cached_max_emp) : 0.f;
+		bool overcap = util > 1.001f;
+		auto bar_col = overcap ? econ_info::palette::overcap_bar
+			: (util >= 0.80f ? econ_info::palette::positive_bar
+			: (util > 0.001f ? econ_info::palette::gold_bar : econ_info::palette::neutral_bar));
+		econ_info::draw_bordered_panel(state, float(x + 10), cy, w - 20.f, 60.f,
+			econ_info::palette::parchment_card, econ_info::palette::divider_subtle, econ_info::palette::parchment_bg, base_data.get_rotation(), rtl);
+		rgo_draw_text_line(state, float(x + 18), cy + 6.f, 180,
+			text::produce_simple_string(state, "econ_rgo_side_emp_title"), font_section, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 190), cy + 6.f, 128,
+			text::format_percentage(util, 1) + (overcap ? " (!)" : ""), font_section,
+			overcap ? econ_info::palette::text_overcap : econ_info::palette::text_default, text::alignment::right);
+		econ_info::draw_horizontal_bar(state, float(x + 18), cy + 25.f, w - 36.f, 11.f, util, bar_col, true, base_data.get_rotation(), rtl);
+		rgo_draw_text_line(state, float(x + 18), cy + 40.f, 190,
+			text::format_wholenum(int32_t(cached_emp)) + " / " + text::format_wholenum(int32_t(cached_max_emp)),
+			font_small, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 180), cy + 40.f, 138,
+			text::produce_simple_string(state, "econ_rgo_owner_share") + ": " + text::format_percentage(cached_owner_share, 0),
+			font_small, econ_info::palette::text_inactive, text::alignment::right);
+
+		// ---- Card 4: Revenue vs Hiring Threshold (paired bars, y=270..366) ----
+		cy = float(y + 270);
+		econ_info::draw_bordered_panel(state, float(x + 10), cy, w - 20.f, 96.f,
+			econ_info::palette::parchment_card, econ_info::palette::divider_subtle, econ_info::palette::parchment_bg, base_data.get_rotation(), rtl);
+		bool active = cached_max_emp > 0.f;
+		bool favorable = active && cached_expected >= cached_desired;
+		auto st_col = !active ? econ_info::palette::text_inactive
+			: (favorable ? econ_info::palette::text_positive : econ_info::palette::text_negative);
+		rgo_draw_text_line(state, float(x + 18), cy + 6.f, 180,
+			text::produce_simple_string(state, "econ_rgo_side_rev_title"), font_section, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 185), cy + 6.f, 133,
+			text::produce_simple_string(state, !active ? "econ_rgo_status_inactive" : (favorable ? "econ_rgo_status_hiring" : "econ_rgo_status_below")),
+			font_small, st_col, text::alignment::right);
+
+		float scale_max = std::max({ cached_expected, cached_desired, 0.001f });
+		// Expected bar
+		rgo_draw_text_line(state, float(x + 18), cy + 25.f, 130,
+			text::produce_simple_string(state, "econ_rgo_tt_expected_title"), font_small, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 210), cy + 25.f, 108,
+			text::format_money(cached_expected), font_small, st_col, text::alignment::right);
+		econ_info::draw_horizontal_bar(state, float(x + 18), cy + 39.f, w - 36.f, 8.f,
+			cached_expected / scale_max, !active ? econ_info::palette::neutral_bar : (favorable ? econ_info::palette::positive_bar : econ_info::palette::negative_bar),
+			false, base_data.get_rotation(), rtl);
+		// Min Threshold bar
+		rgo_draw_text_line(state, float(x + 18), cy + 50.f, 130,
+			text::produce_simple_string(state, "econ_rgo_tt_desired_title"), font_small, econ_info::palette::text_gold);
+		rgo_draw_text_line(state, float(x + 210), cy + 50.f, 108,
+			text::format_money(cached_desired), font_small, econ_info::palette::text_gold, text::alignment::right);
+		econ_info::draw_horizontal_bar(state, float(x + 18), cy + 64.f, w - 36.f, 8.f,
+			cached_desired / scale_max, econ_info::palette::gold_bar, false, base_data.get_rotation(), rtl);
+
+		// Output & Gross Revenue line (explicitly NOT net profit)
+		rgo_draw_text_line(state, float(x + 18), cy + 77.f, 150,
+			text::produce_simple_string(state, "econ_rgo_actual_output_label") + ": " + text::format_float(cached_output, 2),
+			font_small, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 170), cy + 77.f, 148,
+			text::produce_simple_string(state, "econ_rgo_gross_rev_short") + ": " + text::format_money(cached_gross_rev),
+			font_small, cached_gross_rev > 0.001f ? econ_info::palette::text_positive : econ_info::palette::text_inactive, text::alignment::right);
+
+		// ---- Card 5: RGO Efficiency Breakdown (y=372..460) ----
+		cy = float(y + 372);
+		econ_info::draw_bordered_panel(state, float(x + 10), cy, w - 20.f, 88.f,
+			econ_info::palette::parchment_card, econ_info::palette::divider_subtle, econ_info::palette::parchment_bg, base_data.get_rotation(), rtl);
+		rgo_draw_text_line(state, float(x + 18), cy + 6.f, 190,
+			text::produce_simple_string(state, "econ_rgo_side_eff_title"), font_section, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 210), cy + 6.f, 108,
+			text::format_float(cached_eff.total, 2), font_section, econ_info::palette::text_gold, text::alignment::right);
+
+		rgo_draw_text_line(state, float(x + 18), cy + 25.f, 150,
+			text::produce_simple_string(state, "econ_rgo_eff_base") + ": " + text::format_float(cached_eff.base_amount, 2),
+			font_small, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 170), cy + 25.f, 148,
+			text::produce_simple_string(state, "econ_rgo_eff_primary_bonus") + ": " + econ_info::format_multiplier(cached_eff.main_rgo_bonus),
+			font_small, cached_eff.main_rgo_bonus > 1.01f ? econ_info::palette::text_positive : econ_info::palette::text_inactive, text::alignment::right);
+
+		rgo_draw_text_line(state, float(x + 18), cy + 40.f, 150,
+			text::produce_simple_string(state, "econ_rgo_eff_sat_bonus") + ": " + econ_info::format_multiplier(cached_eff.saturation_bonus),
+			font_small, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 170), cy + 40.f, 148,
+			text::produce_simple_string(state, "econ_rgo_eff_throughput") + ": " + econ_info::format_multiplier(cached_eff.throughput_mult),
+			font_small, econ_info::palette::text_default, text::alignment::right);
+
+		rgo_draw_text_line(state, float(x + 18), cy + 55.f, 150,
+			text::produce_simple_string(state, "econ_rgo_eff_output_mod") + ": " + econ_info::format_multiplier(cached_eff.output_mult),
+			font_small, econ_info::palette::text_default);
+		rgo_draw_text_line(state, float(x + 170), cy + 55.f, 148,
+			text::produce_simple_string(state, "econ_rgo_eff_global_boost") + ": " + econ_info::format_multiplier(cached_eff.global_boost),
+			font_small, econ_info::palette::text_inactive, text::alignment::right);
+
+		rgo_draw_text_line(state, float(x + 18), cy + 70.f, cw - 12,
+			text::produce_simple_string(state, econ_info::is_advanced_mode() ? "econ_rgo_side_formula_adv" : "econ_rgo_side_note_basic"),
+			font_small, econ_info::palette::text_inactive);
+
+		// ---- Info strip above Trade Routes button (y=466..506) ----
+		cy = float(y + 466);
+		econ_info::draw_bordered_panel(state, float(x + 10), cy, w - 20.f, 40.f,
+			econ_info::palette::parchment_alt, econ_info::palette::divider_subtle, econ_info::palette::parchment_alt, base_data.get_rotation(), rtl);
+		rgo_draw_text_line(state, float(x + 18), cy + 5.f, cw - 12,
+			text::produce_simple_string(state, econ_info::is_advanced_mode() ? "econ_rgo_side_mode_adv_label" : "econ_rgo_side_mode_basic_label"),
+			font_small, econ_info::palette::text_gold);
+		rgo_draw_text_line(state, float(x + 18), cy + 20.f, cw - 12,
+			text::produce_simple_string(state, "econ_rgo_side_disclaimer"),
+			font_small, econ_info::palette::text_inactive);
+
+		window_element_base::render(state, x, y);
+	}
+};
+
 class province_economy_window : public window_element_base {
 
 public:
@@ -3884,28 +4685,133 @@ public:
 	image_element_base* rgo_bg = nullptr;
 	image_element_base* trade_routes_bg = nullptr;
 	window_element_base* rgo_headers = nullptr;
+	rgo_charts_side_window* charts_side_win = nullptr;
+	rgo_group_header_band* group_band = nullptr;
+	rgo_footer_legend_bar* footer_legend = nullptr;
+	rgo_styled_button* mode_btn = nullptr;
+	rgo_styled_button* side_toggle_btn = nullptr;
+
+	bool side_panel_visible = false;
+	bool trade_routes_visible = false;
+
+	void on_create(sys::state& state) noexcept override {
+		window_element_base::on_create(state);
+
+		// Group header bands drawn underneath the table_rgo_headers text labels
+		if(rgo_headers) {
+			auto band = std::make_unique<rgo_group_header_band>();
+			band->base_data.position = ui::xy_pair{ 0, 0 };
+			band->base_data.size = ui::xy_pair{ 710, 56 };
+			group_band = band.get();
+			rgo_headers->add_child_to_back(std::move(band));
+		}
+
+		// Compact bottom legend bar
+		{
+			auto leg = std::make_unique<rgo_footer_legend_bar>();
+			leg->base_data.position = ui::xy_pair{ 22, 508 };
+			leg->base_data.size = ui::xy_pair{ 676, 26 };
+			leg->on_create(state);
+			footer_legend = leg.get();
+			add_child_to_front(std::move(leg));
+		}
+
+		// Shared Beginner / Advanced information mode toggle button
+		{
+			auto btn = std::make_unique<rgo_styled_button>();
+			btn->base_data.position = ui::xy_pair{ 22, 8 };
+			btn->base_data.size = ui::xy_pair{ 118, 20 };
+			btn->tooltip_key = "econ_ui_mode_toggle_tt";
+			btn->on_click = [](sys::state& st, rgo_styled_button* self) {
+				if(self->parent) {
+					send<rgo_mode_toggle_signal>(st, self->parent, {});
+				}
+			};
+			btn->on_create(state);
+			mode_btn = btn.get();
+			add_child_to_front(std::move(btn));
+		}
+
+		// Adjacent Charts & Details side window toggle button
+		{
+			auto btn = std::make_unique<rgo_styled_button>();
+			btn->base_data.position = ui::xy_pair{ 558, 8 };
+			btn->base_data.size = ui::xy_pair{ 140, 20 };
+			btn->tooltip_key = "econ_rgo_side_toggle_tt";
+			btn->on_click = [](sys::state& st, rgo_styled_button* self) {
+				if(self->parent) {
+					send<rgo_side_panel_toggle_signal>(st, self->parent, {});
+				}
+			};
+			btn->on_create(state);
+			side_toggle_btn = btn.get();
+			add_child_to_front(std::move(btn));
+		}
+
+		// Separate adjacent Charts & Details side window (x=712, right next to bg-700-547)
+		{
+			auto side = std::make_unique<rgo_charts_side_window>();
+			side->base_data.position = ui::xy_pair{ 712, 0 };
+			side->base_data.size = ui::xy_pair{ 340, 547 };
+			side->on_create(state);
+			side->set_visible(state, false);
+			charts_side_win = side.get();
+			add_child_to_front(std::move(side));
+		}
+
+		// Keep trade routes hidden until explicitly toggled from the side panel
+		if(trade_table) trade_table->set_visible(state, false);
+		if(trade_routes_bg) trade_routes_bg->set_visible(state, false);
+		sync_header_buttons(state);
+	}
+
+	void sync_header_buttons(sys::state& state) noexcept {
+		if(mode_btn) {
+			mode_btn->active = econ_info::is_advanced_mode();
+			mode_btn->set_label(state, text::produce_simple_string(state,
+				econ_info::is_advanced_mode() ? "econ_ui_mode_adv" : "econ_ui_mode_basic"));
+		}
+		if(side_toggle_btn) {
+			side_toggle_btn->active = side_panel_visible;
+			side_toggle_btn->set_label(state, text::produce_simple_string(state,
+				side_panel_visible ? "econ_rgo_hide_charts" : "econ_rgo_open_charts"));
+		}
+	}
 
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
 		if(name == "toggle-economy-province") {
 			return make_element_by_type<economy_data_toggle>(state, id);
-		}else if(name == "table_rgo_data") {
+		} else if(name == "table_rgo_data") {
 			std::vector<table::column<dcon::commodity_id>> columns = {
 				rgo_name, rgo_price, rgo_amount, rgo_profit, rgo_expected_profit,
 				rgo_desired_profit, rgo_employment, rgo_max_employment, rgo_saturation
 			};
+			// Group separators after Output (col 2) and Min Target (col 5)
 			auto ptr = make_element_by_type<table::display<dcon::commodity_id>>(
 				state,
 				id,
 				std::string("table_body"),
-				columns
+				columns,
+				true,
+				std::vector<uint8_t>{ 2, 5 }
 			);
 
 			rgo_table = ptr.get();
+			rgo_table->is_row_selected = [](sys::state& st, ui::element_base*, const dcon::commodity_id& a) {
+				return st.selected_trade_good == a;
+			};
 			rgo_table->row_callback = [](sys::state& state, ui::element_base* container, const dcon::commodity_id a) {
-				if(state.selected_trade_good == a) {
-					state.selected_trade_good = { };
-				} else {
-					state.selected_trade_good = a;
+				if(container && container->parent) {
+					auto* econ_win = static_cast<province_economy_window*>(container->parent);
+					if(state.selected_trade_good == a && econ_win->side_panel_visible) {
+						state.selected_trade_good = { };
+						econ_win->side_panel_visible = false;
+						econ_win->trade_routes_visible = false;
+					} else {
+						state.selected_trade_good = a;
+						econ_win->side_panel_visible = true;
+					}
+					econ_win->sync_header_buttons(state);
 				}
 				state.update_trade_flow.store(true, std::memory_order::release);
 				if(state.ui_state.province_window) {
@@ -3931,8 +4837,8 @@ public:
 				columns
 			);
 
-			trade_table = ptr.get();	
-			trade_table->set_visible(state, true);
+			trade_table = ptr.get();
+			trade_table->set_visible(state, false);
 
 			// On click - change selected province to the target of the row
 			trade_table->row_callback = [](sys::state& state, ui::element_base* container, const dcon::trade_route_id t) {
@@ -3951,16 +4857,14 @@ public:
 
 					if(selected_province_state != s_origin) {
 						state.map_state.set_selected_province(p_origin);
-					}
-					else if(selected_province_state != s_target) {
+					} else if(selected_province_state != s_target) {
 						state.map_state.set_selected_province(p_target);
 					}
 				}
 
 				state.map_state.center_map_on_province(state, state.map_state.get_selected_province());
-
 				state.update_trade_flow.store(true, std::memory_order::release);
-				
+
 				if(state.ui_state.province_window) {
 					state.ui_state.province_window->impl_on_update(state);
 				}
@@ -3969,7 +4873,7 @@ public:
 		} else if(name == "trade_route_background") {
 			auto ptr = make_element_by_type<image_element_base>(state, id);
 			trade_routes_bg = ptr.get();
-			trade_routes_bg->set_visible(state, true);
+			trade_routes_bg->set_visible(state, false);
 			return ptr;
 		} else if(name == "background") {
 			auto ptr = make_element_by_type<image_element_base>(state, id);
@@ -3986,37 +4890,79 @@ public:
 	}
 
 	void on_update(sys::state& state) noexcept override {
-		auto p = retrieve<dcon::province_id>(state, parent);
-		auto n = state.world.province_get_nation_from_province_ownership(p);
 		auto si = retrieve<dcon::state_instance_id>(state, parent);
 		auto m = state.world.state_instance_get_market_from_local_market(si);
-		trade_table->content.data.clear();
 
-		if(state.selected_trade_good) {
-			state.world.market_for_each_trade_route_as_connected_markets(m, [&](auto route) {
-				trade_table->content.data.push_back(route);
-			});
-			trade_table->set_visible(state, true);
-			trade_routes_bg->set_visible(state, true);
-		} else {
-			trade_table->set_visible(state, false);
-			trade_routes_bg->set_visible(state, false);
+		sync_header_buttons(state);
+
+		bool main_visible = rgo_bg && rgo_bg->is_visible();
+		if(charts_side_win) {
+			charts_side_win->trade_routes_open = trade_routes_visible;
+			charts_side_win->set_visible(state, main_visible && side_panel_visible);
+			if(main_visible && side_panel_visible) {
+				charts_side_win->impl_on_update(state);
+			}
+		}
+
+		if(trade_table) {
+			trade_table->content.data.clear();
+			bool show_routes = main_visible && trade_routes_visible && bool(state.selected_trade_good);
+			if(show_routes) {
+				state.world.market_for_each_trade_route_as_connected_markets(m, [&](auto route) {
+					trade_table->content.data.push_back(route);
+				});
+			}
+			trade_table->set_visible(state, show_routes);
+			if(trade_routes_bg)
+				trade_routes_bg->set_visible(state, show_routes);
 		}
 	}
 
 	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
 		if(payload.holds_type<province_economy_toggle_signal>()) {
-			if(rgo_bg->is_visible()) {
-				trade_table->set_visible(state, false);
-				trade_routes_bg->set_visible(state, false);
-				rgo_table->set_visible(state, false);
-				rgo_bg->set_visible(state, false);
-				rgo_headers->set_visible(state, false);
-			} else {
-				rgo_table->set_visible(state, true);
-				rgo_bg->set_visible(state, true);
-				rgo_headers->set_visible(state, true);
+			bool show = !(rgo_bg && rgo_bg->is_visible());
+			if(rgo_table) rgo_table->set_visible(state, show);
+			if(rgo_bg) rgo_bg->set_visible(state, show);
+			if(rgo_headers) rgo_headers->set_visible(state, show);
+			if(footer_legend) footer_legend->set_visible(state, show);
+			if(mode_btn) mode_btn->set_visible(state, show);
+			if(side_toggle_btn) side_toggle_btn->set_visible(state, show);
+			if(charts_side_win) charts_side_win->set_visible(state, show && side_panel_visible);
+			if(!show) {
+				trade_routes_visible = false;
+				if(trade_table) trade_table->set_visible(state, false);
+				if(trade_routes_bg) trade_routes_bg->set_visible(state, false);
 			}
+			return message_result::consumed;
+		} else if(payload.holds_type<rgo_mode_toggle_signal>()) {
+			econ_info::toggle_mode();
+			state.ui_state.last_tooltip = nullptr;
+			sync_header_buttons(state);
+			if(charts_side_win && charts_side_win->is_visible())
+				charts_side_win->impl_on_update(state);
+			return message_result::consumed;
+		} else if(payload.holds_type<rgo_side_panel_toggle_signal>()) {
+			side_panel_visible = !side_panel_visible;
+			if(!side_panel_visible)
+				trade_routes_visible = false;
+			if(!state.selected_trade_good && side_panel_visible && rgo_table && !rgo_table->content.data.empty()) {
+				// Auto-pick the province's primary RGO so the user immediately sees real charts
+				auto p = retrieve<dcon::province_id>(state, parent);
+				auto primary = p ? state.world.province_get_rgo(p) : dcon::commodity_id{};
+				state.selected_trade_good = primary ? primary : rgo_table->content.data.front();
+			}
+			sync_header_buttons(state);
+			on_update(state);
+			return message_result::consumed;
+		} else if(payload.holds_type<rgo_side_panel_close_signal>()) {
+			side_panel_visible = false;
+			trade_routes_visible = false;
+			sync_header_buttons(state);
+			on_update(state);
+			return message_result::consumed;
+		} else if(payload.holds_type<rgo_trade_routes_toggle_signal>()) {
+			trade_routes_visible = !trade_routes_visible;
+			on_update(state);
 			return message_result::consumed;
 		}
 		return message_result::unseen;

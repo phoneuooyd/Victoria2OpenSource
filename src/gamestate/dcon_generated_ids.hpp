@@ -2647,6 +2647,39 @@ namespace dcon {
 	DCON_RELEASE_INLINE bool is_valid_index(core_id id) { return bool(id); }
 	
 	//
+	// definition of strongly typed index for core_majority_monitor_id
+	//
+	class core_majority_monitor_id {
+		public:
+		using value_base_t = uint16_t;
+		using zero_is_null_t = std::true_type;
+		
+		uint16_t value = 0;
+		
+		constexpr core_majority_monitor_id() noexcept = default;
+		explicit constexpr core_majority_monitor_id(uint16_t v) noexcept : value(v + 1) {}
+		constexpr core_majority_monitor_id(core_majority_monitor_id const& v) noexcept = default;
+		constexpr core_majority_monitor_id(core_majority_monitor_id&& v) noexcept = default;
+		
+		core_majority_monitor_id& operator=(core_majority_monitor_id const& v) noexcept = default;
+		core_majority_monitor_id& operator=(core_majority_monitor_id&& v) noexcept = default;
+		constexpr bool operator==(core_majority_monitor_id v) const noexcept { return value == v.value; }
+		constexpr bool operator!=(core_majority_monitor_id v) const noexcept { return value != v.value; }
+		explicit constexpr operator bool() const noexcept { return value != uint16_t(0); }
+		constexpr DCON_RELEASE_INLINE int32_t index() const noexcept {
+			return int32_t(value) - 1;
+		}
+	};
+	
+	class core_majority_monitor_id_pair {
+		public:
+		core_majority_monitor_id left;
+		core_majority_monitor_id right;
+	};
+	
+	DCON_RELEASE_INLINE bool is_valid_index(core_majority_monitor_id id) { return bool(id); }
+	
+	//
 	// definition of strongly typed index for identity_holder_id
 	//
 	class identity_holder_id {
@@ -4858,6 +4891,11 @@ namespace ve {
 	template<>
 	struct value_to_vector_type_s<dcon::core_id> {
 		using type = ::ve::tagged_vector<dcon::core_id>;
+	};
+	
+	template<>
+	struct value_to_vector_type_s<dcon::core_majority_monitor_id> {
+		using type = ::ve::tagged_vector<dcon::core_majority_monitor_id>;
 	};
 	
 	template<>
