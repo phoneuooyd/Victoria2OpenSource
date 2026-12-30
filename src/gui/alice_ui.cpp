@@ -5,6 +5,7 @@
 #include "gui_element_base.hpp"
 #include "gui_element_types.hpp"
 #include "gui_trade_window.hpp"
+#include "economy_ui_info.hpp"
 #include "gui_deserialize.hpp"
 #include "alice_ui.hpp"
 #include "demographics.hpp"

@@ -1547,21 +1547,30 @@ void rgo_report_list_header_content_t::tooltip_position(sys::state& state, int32
 }
 void rgo_report_list_header_content_t::update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept {
 	auto table_source = (rgo_report_body_t*)(parent->parent);
+	auto pid = state.map_state.selected_province;
 	if(x >=  table_source->list_commodity_column_start && x <  table_source->list_commodity_column_start +  table_source->list_commodity_column_width) {
+		econ_info::populate_rgo_header_tooltip(state, contents, econ_info::rgo_col_id::name);
 	}
 	if(x >=  table_source->list_employment_column_start && x <  table_source->list_employment_column_start +  table_source->list_employment_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "employment");
 	}
 	if(x >=  table_source->list_max_employment_column_start && x <  table_source->list_max_employment_column_start +  table_source->list_max_employment_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "max_employment");
 	}
 	if(x >=  table_source->list_output_column_start && x <  table_source->list_output_column_start +  table_source->list_output_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "output");
 	}
 	if(x >=  table_source->list_profit_column_start && x <  table_source->list_profit_column_start +  table_source->list_profit_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "profit");
 	}
 	if(x >=  table_source->list_wage_column_start && x <  table_source->list_wage_column_start +  table_source->list_wage_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "wage");
 	}
 	if(x >=  table_source->list_eff_spend_column_start && x <  table_source->list_eff_spend_column_start +  table_source->list_eff_spend_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "eff_spend");
 	}
 	if(x >=  table_source->list_eff_column_start && x <  table_source->list_eff_column_start +  table_source->list_eff_column_width) {
+		econ_info::populate_rgo_report_tooltip(state, contents, pid, {}, "eff");
 	}
 }
 void rgo_report_list_header_content_t::on_reset_text(sys::state& state) noexcept {

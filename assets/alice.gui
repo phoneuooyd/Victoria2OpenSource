@@ -4544,7 +4544,7 @@ guiTypes = {
         name = "local_economy_view"
         extends = "province_view"
         position = { 400 -505 }
-        size = { 700 528 }
+        size = { 710 547 }
         Orientation = "LOWER_LEFT"
         
         iconType = {
@@ -4557,55 +4557,33 @@ guiTypes = {
         windowType = {
             name = "table_rgo_headers"
             position = { 0 0 }
-            size = { 700 528 }
-               
-            iconType = {
-                name ="header_underline"
-                spriteType = "6-width-header-line"
-                position = { x= 250 y = 20 }
-                Orientation = "UPPER_LEFT"
-            } 
+            size = { 710 56 }
             
             instantTextBoxType = {
                 name = "rgo_details_header"
-                position = { 360 5 }
+                position = { 22 33 }
                 borderSize = { 1 1 }
-                maxsize = { 128 24 }
+                maxsize = { 260 20 }
                 format = centre
                 font = "vic_18_black"
                 text = "rgo_details_header"
             }
             
-            
-            iconType = {
-                name ="header_underline"
-                spriteType = "3-width-header-line"
-                position = { x= 250 y = 45 }
-                Orientation = "UPPER_LEFT"
-            } 
-            
             instantTextBoxType = {
                 name = "rgo_profits_header"
-                position = { 280 30 }
+                position = { 282 33 }
                 borderSize = { 1 1 }
-                maxsize = { 128 24 }
+                maxsize = { 194 20 }
                 format = centre
                 font = "vic_18_black"
                 text = "rgo_profits_header"
             }
-            
-            iconType = {
-                name ="header_underline"
-                spriteType = "3-width-header-line"
-                position = { x= 430 y = 45 }
-                Orientation = "UPPER_LEFT"
-            }
 
 			instantTextBoxType = {
 				name = "rgo_employment_header"
-				position = { 450 30 }
+				position = { 476 33 }
 				borderSize = { 1 1 }
-				maxsize = { 128 24 }
+				maxsize = { 196 20 }
 				format = centre
 				font = "vic_18_black"
 				text = "rgo_employment_header"
@@ -4615,13 +4593,13 @@ guiTypes = {
         
         windowType = {
             name = "table_rgo_data"
-            position = { 30 65 }	
-            size = { 670 467 }
+            position = { 22 56 }	
+            size = { 676 446 }
             
             listboxType = {
                 name = "table_body"
-                position = { 0 30 }	
-                size = { 660 407 }
+                position = { 0 24 }	
+                size = { 676 418 }
             }
         }
         

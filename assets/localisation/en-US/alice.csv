@@ -1279,15 +1279,15 @@ pposition_is;$x$ party position
 rpposition_is;ruling party position
 topbar_budget_warning;You were unable to fully afford yesterday's target budget spending
 rgo_output;Output
-rgo_profit;Total
-rgo_expected_profit;Actual
-rgo_desired_profit;Min
+rgo_profit;Gross Rev.
+rgo_expected_profit;Expected
+rgo_desired_profit;Min Target
 rgo_employment;Actual
-rgo_max_employment;Max
-rgo_saturation;%
-rgo_details_header;RGO details
+rgo_max_employment;Max Cap.
+rgo_saturation;Util. %
+rgo_details_header;RGO Overview
 rgo_employment_header;Employment
-rgo_profits_header;Profits
+rgo_profits_header;Revenue & Threshold
 route_origin;Origin
 route_target;Target
 price_origin;Origin price
@@ -1490,3 +1490,114 @@ alice_deportation_source;Deportation Source
 alice_deportation_source_desc;Pops are being deported from this province under an active deportation campaign.
 alice_deportation_destination;Deportation Destination
 alice_deportation_destination_desc;Pops are being relocated into this province under an active deportation campaign.
+econ_ui_mode_basic;Info: Basic
+econ_ui_mode_adv;Info: Advanced
+econ_ui_mode_toggle_tt;Toggle between Beginner (plain explanations) and Advanced (formulas & live variables) mode. Shared across economic windows.
+econ_ui_mode_hint_beginner;Switch to Info: Advanced for calculation formulas.
+econ_ui_mode_hint_advanced;Showing Advanced mode with formulas. Switch to Basic for compact tips.
+econ_ui_formula_heading;Calculation Formula
+econ_ui_badge_not_net_profit;Gross, not net
+econ_ui_badge_capacity_ratio;Employment ratio
+econ_rgo_primary_badge;Primary RGO
+econ_rgo_open_charts;Charts & Details >>
+econ_rgo_hide_charts;Hide Charts <<
+econ_rgo_side_toggle_tt;Open or close the adjacent charts and detailed RGO breakdown window.
+econ_rgo_side_title;RGO Details & Charts
+econ_rgo_select_good_prompt;Click any commodity row to inspect charts & breakdown.
+econ_rgo_click_for_charts;Click row for charts
+econ_rgo_show_trade_routes;Show Trade Routes
+econ_rgo_hide_trade_routes;Hide Trade Routes
+econ_rgo_trade_routes_tt;Toggle trade routes connected to this province's local market for the selected commodity.
+econ_rgo_local_price;Local Price
+econ_rgo_global_median_price;World Median
+econ_rgo_price_vs_world;vs World Median
+econ_rgo_price_diff_short;Diff %
+econ_rgo_price_history_title;World Median Price History (32 records)
+econ_rgo_hist_low;Low
+econ_rgo_hist_high;High
+econ_rgo_side_emp_title;Employment Capacity
+econ_rgo_owner_share;Owner Share
+econ_rgo_side_rev_title;Revenue vs Hiring Threshold
+econ_rgo_side_eff_title;RGO Efficiency Breakdown
+econ_rgo_actual_output_label;Actual Output
+econ_rgo_gross_rev_short;Gross Rev.
+econ_rgo_status_label;Hiring Status
+econ_rgo_status_hiring;Favorable
+econ_rgo_status_below;Below Target
+econ_rgo_status_inactive;Inactive
+econ_rgo_overcap_warning;Warning: Employment exceeds current nominal Max Capacity (capacity can shrink when owner share or modifiers fall).
+econ_rgo_eff_base;Base Amount
+econ_rgo_eff_primary_bonus;Primary Bonus
+econ_rgo_eff_sat_bonus;Low-Sat. Bonus
+econ_rgo_eff_throughput;Throughput
+econ_rgo_eff_output_mod;Output Mod.
+econ_rgo_eff_global_boost;Global Boost
+econ_rgo_side_formula_adv;Eff = Base * Primary * (2-Sat) * Thr * Out * Boost
+econ_rgo_side_note_basic;Lower saturation slightly raises per-worker efficiency.
+econ_rgo_side_mode_basic_label;Beginner Mode: Hover headers or cells for explanations.
+econ_rgo_side_mode_adv_label;Advanced Mode: Formulas enabled in tooltips.
+econ_rgo_side_disclaimer;Gross Revenue is Output * Price (not net profit).
+econ_rgo_legend_favorable;Active / >= Min
+econ_rgo_legend_below;Below Min
+econ_rgo_legend_overcap;>100% Cap.
+econ_rgo_legend_inactive;Inactive
+econ_rgo_tt_name_title;Trade Good
+econ_rgo_tt_name_l1;Commodity produced by Resource Gathering Operations (RGOs) in this province.
+econ_rgo_tt_name_l2;Click a row to open its price history chart, capacity bar, and efficiency breakdown in the side panel.
+econ_rgo_tt_name_l3;Listed across all registered commodities. The province's primary RGO receives base employment and efficiency bonuses.
+econ_rgo_tt_price_title;Local Market Price
+econ_rgo_tt_price_l1;Current price of this commodity inside this province's local state market.
+econ_rgo_tt_price_l2;Higher local prices raise RGO revenue and encourage hiring. Compare with World Median to spot local shortages or surpluses.
+econ_rgo_tt_price_l3;economy::price(state, local_market, commodity) — driven by local supply, demand, stockpile, and trade routes.
+econ_rgo_tt_output_title;Actual Output
+econ_rgo_tt_output_l1;Actual quantity of this commodity currently produced by the province's RGO.
+econ_rgo_tt_output_l2;Scales with current employment relative to Max Capacity and total RGO efficiency.
+econ_rgo_tt_output_l3;output = rgo_full_production_quantity * (employment / max_employment)
+econ_rgo_tt_revenue_title;Gross Revenue
+econ_rgo_tt_revenue_l1;Total gross value produced by this RGO (Output multiplied by local market price).
+econ_rgo_tt_revenue_l2;IMPORTANT: This is NOT net profit! It does not subtract worker wages, owner cuts, or efficiency expenses.
+econ_rgo_tt_revenue_l3;province_get_rgo_profit_per_good = rgo_actual_production_per_good * market_get_price
+econ_rgo_tt_expected_title;Expected Revenue / Size
+econ_rgo_tt_expected_l1;Expected value generated per RGO size unit at the current local price and efficiency.
+econ_rgo_tt_expected_l2;Compared against Min Target to decide whether the RGO expands hiring (green) or shrinks hiring (red).
+econ_rgo_tt_expected_l3;rgo_expected_worker_norm_profit * alice_rgo_per_size_employment = rgo_efficiency * local_price
+econ_rgo_tt_desired_title;Min Hiring Target
+econ_rgo_tt_desired_l1;Minimum expected revenue per RGO size unit required to cover desired owner income and minimum worker wages.
+econ_rgo_tt_desired_l2;Same threshold for all goods in a province. If Expected >= Min Target, RGOs tend to hire more workers.
+econ_rgo_tt_desired_l3;aristo_burden_per_worker + (1000 + min_wage + subsistence_wage) / (alice_needs_scaling_factor * (1 - rgo_owners_cut))
+econ_rgo_tt_emp_title;Actual Employment
+econ_rgo_tt_emp_l1;Number of workers currently employed in this province's RGO for this commodity.
+econ_rgo_tt_emp_l2;Workers are allocated across province RGOs starting with the highest expected profitability.
+econ_rgo_tt_emp_l3;province_get_rgo_employment_per_good (clamped to province labor pool and max employment during update_rgo_employment).
+econ_rgo_tt_max_emp_title;Max Capacity
+econ_rgo_tt_max_emp_l1;Maximum workforce capacity available for this commodity's RGO in this province.
+econ_rgo_tt_max_emp_l2;Influenced by base resource size, landowner/capitalist ownership share, primary RGO bonus, and size modifiers.
+econ_rgo_tt_max_emp_l3;alice_rgo_per_size_employment * (rgo_max_size_per_good * owner_share + primary_bonus) * (1 + mods)
+econ_rgo_tt_sat_title;Capacity Utilization %
+econ_rgo_tt_sat_l1;Ratio of Actual Employment to Max Capacity, shown as a percentage with an inline bar.
+econ_rgo_tt_sat_l2;This is NOT RGO efficiency. Values above 100% can occur temporarily if Max Capacity shrinks after hiring.
+econ_rgo_tt_sat_l3;utilization = rgo_employment_per_good / rgo_max_employment (unclamped display; bar caps at 100% with end notch).
+econ_rgo_rep_emp_title;RGO Employment
+econ_rgo_rep_emp_l1;Estimated actual workforce based on target employment and probability of purchasing uneducated labor.
+econ_rgo_rep_emp_l2;Differs from theoretical target employment when local labor supply is insufficient.
+econ_rgo_rep_emp_l3;rgo_target_employment * labor_demand_satisfaction(province, no_education)
+econ_rgo_rep_max_title;Max RGO Employment
+econ_rgo_rep_max_l1;Maximum workforce capacity stored as the province's RGO size for this commodity.
+econ_rgo_rep_max_l2;Represents capacity, not actual employed workers or efficiency.
+econ_rgo_rep_max_l3;province_get_rgo_size(province, commodity)
+econ_rgo_rep_income_title;RGO Production Revenue
+econ_rgo_rep_income_l1;Gross revenue from RGO output using market price and (for non-money goods) sales probability.
+econ_rgo_rep_income_l2;IMPORTANT: This is NOT net profit — wages and efficiency spending are separate.
+econ_rgo_rep_income_l3;money_rgo: output * price; other: output * price * supply_sold_ratio
+econ_rgo_rep_wage_title;RGO Wage Expenditure
+econ_rgo_rep_wage_l1;Calculated wage cost based on actual employment and the local price of uneducated labor.
+econ_rgo_rep_wage_l2;Represents labor expenditure, not commodity revenue.
+econ_rgo_rep_wage_l3;rgo_employment * province_get_labor_price(province, no_education)
+econ_rgo_rep_eff_title;RGO Efficiency
+econ_rgo_rep_eff_l1;Current RGO efficiency modifier for this commodity in the selected province.
+econ_rgo_rep_eff_l2;Distinct from employment utilization — higher efficiency increases output per worker.
+econ_rgo_rep_eff_l3;province_get_rgo_efficiency(province, commodity)
+econ_rgo_rep_effspend_title;Efficiency Spending
+econ_rgo_rep_effspend_l1;Cost of efficiency input goods consumed above the free baseline efficiency level.
+econ_rgo_rep_effspend_l2;Calculated from worker count, excess efficiency, input prices, and input availability.
+econ_rgo_rep_effspend_l3;workers * max(eff - 0.1 * max_eff, 0) * e_inputs.total_cost * e_inputs.min_available
